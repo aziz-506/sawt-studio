@@ -1,0 +1,31 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sawt-studio"
+version = "1.0.0"
+description = "Whisper-like local Arabic & multilingual Speech-to-Text Studio (Web UI + CLI + OpenAI-compatible API) powered by Cohere Transcribe 2.0 & Nano."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "transformers[torch,audio]>=5.27.0",
+    "accelerate>=1.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+    "soundfile>=0.12.1",
+    "librosa>=0.10.2",
+    "numpy>=1.26.0",
+    "huggingface_hub>=0.26.0",
+    "imageio-ffmpeg>=0.5.1",
+    "httpx>=0.27.0",
+]
+
+[project.scripts]
+sawt = "sawt.cli:main"
+sawt-ui = "sawt.server:run_cli"
+
+[tool.hatch.build.targets.wheel]
+packages = ["sawt"]

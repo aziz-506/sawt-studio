@@ -1,0 +1,549 @@
+{
+  "hardware": {
+    "gpu": "Tesla T4",
+    "dtype": "torch.float16"
+  },
+  "dataset_summary": {
+    "sada_clips": 120,
+    "sada_minutes": 10.59,
+    "sada_dialects": {
+      "Khaliji": 98,
+      "More than 1 speaker اكثر من متحدث": 16,
+      "Unknown": 4,
+      "Najdi": 2
+    },
+    "scc_clips": 100,
+    "scc_cs_clips": 60,
+    "scc_minutes": 10.02,
+    "en_clips": 50,
+    "en_minutes": 5.73
+  },
+  "models": {
+    "base_2b": {
+      "repo_id": "CohereLabs/cohere-transcribe-2.0",
+      "load_sec": 57.23,
+      "metrics": {
+        "sada_ar": {
+          "wer_norm_pct": 37.31,
+          "cer_norm_pct": 16.14,
+          "wer_strict_pct": 37.53,
+          "elapsed_sec": 39.13,
+          "rtfx": 16.2,
+          "wer_by_dialect": {
+            "Khaliji": 34.33,
+            "More than 1 speaker اكثر من متحدث": 38.29
+          }
+        },
+        "sada_auto": {
+          "wer_norm_pct": 37.75,
+          "cer_norm_pct": 17.15,
+          "wer_strict_pct": 37.97,
+          "elapsed_sec": 30.92,
+          "rtfx": 20.6,
+          "wer_by_dialect": {
+            "Khaliji": 35.93,
+            "More than 1 speaker اكثر من متحدث": 38.61
+          }
+        },
+        "scc_auto": {
+          "wer_norm_pct": 32.37,
+          "cer_norm_pct": 16.22,
+          "wer_strict_pct": 32.68,
+          "cs_only_wer_norm_pct": 34.73,
+          "cs_only_cer_norm_pct": 18.43,
+          "elapsed_sec": 24.14,
+          "rtfx": 24.9
+        },
+        "scc_ar": {
+          "wer_norm_pct": 32.52,
+          "cer_norm_pct": 16.41,
+          "wer_strict_pct": 32.6,
+          "cs_only_wer_norm_pct": 34.96,
+          "cs_only_cer_norm_pct": 18.76,
+          "elapsed_sec": 23.99,
+          "rtfx": 25.1
+        },
+        "en_auto": {
+          "wer_norm_pct": 3.21,
+          "cer_norm_pct": 1.3,
+          "wer_strict_pct": 3.21,
+          "elapsed_sec": 13.48,
+          "rtfx": 25.5
+        }
+      },
+      "timestamps_ar": {
+        "ok": true,
+        "num_words": 13,
+        "sample_words": [
+          {
+            "text": "الدين،",
+            "timestamp": [
+              0.0,
+              0.65
+            ]
+          },
+          {
+            "text": "الدين",
+            "timestamp": [
+              2.3,
+              2.91
+            ]
+          },
+          {
+            "text": "عنيف،",
+            "timestamp": [
+              2.92,
+              3.29
+            ]
+          },
+          {
+            "text": "دونك،",
+            "timestamp": [
+              3.72,
+              4.19
+            ]
+          }
+        ]
+      },
+      "timestamps_en": {
+        "ok": true,
+        "num_words": 17,
+        "sample_words": [
+          {
+            "text": "mister",
+            "timestamp": [
+              0.54,
+              0.79
+            ]
+          },
+          {
+            "text": "Quilter",
+            "timestamp": [
+              0.79,
+              1.26
+            ]
+          },
+          {
+            "text": "is",
+            "timestamp": [
+              1.26,
+              1.43
+            ]
+          },
+          {
+            "text": "the",
+            "timestamp": [
+              1.43,
+              1.53
+            ]
+          }
+        ]
+      },
+      "peak_vram_gb": 5.13
+    },
+    "base_nano": {
+      "repo_id": "CohereLabs/cohere-transcribe-2.0-nano",
+      "load_sec": 20.3,
+      "metrics": {
+        "sada_ar": {
+          "wer_norm_pct": 48.05,
+          "cer_norm_pct": 21.61,
+          "wer_strict_pct": 48.2,
+          "elapsed_sec": 15.24,
+          "rtfx": 41.7,
+          "wer_by_dialect": {
+            "Khaliji": 41.02,
+            "More than 1 speaker اكثر من متحدث": 41.46
+          }
+        },
+        "sada_auto": {
+          "wer_norm_pct": 45.92,
+          "cer_norm_pct": 21.78,
+          "wer_strict_pct": 46.06,
+          "elapsed_sec": 13.82,
+          "rtfx": 46.0,
+          "wer_by_dialect": {
+            "Khaliji": 41.72,
+            "More than 1 speaker اكثر من متحدث": 39.87
+          }
+        },
+        "scc_auto": {
+          "wer_norm_pct": 34.5,
+          "cer_norm_pct": 18.26,
+          "wer_strict_pct": 34.57,
+          "cs_only_wer_norm_pct": 36.7,
+          "cs_only_cer_norm_pct": 20.67,
+          "elapsed_sec": 9.16,
+          "rtfx": 65.6
+        },
+        "scc_ar": {
+          "wer_norm_pct": 34.72,
+          "cer_norm_pct": 18.6,
+          "wer_strict_pct": 34.8,
+          "cs_only_wer_norm_pct": 37.28,
+          "cs_only_cer_norm_pct": 21.34,
+          "elapsed_sec": 8.36,
+          "rtfx": 71.9
+        },
+        "en_auto": {
+          "wer_norm_pct": 3.69,
+          "cer_norm_pct": 1.62,
+          "wer_strict_pct": 3.69,
+          "elapsed_sec": 5.98,
+          "rtfx": 57.5
+        }
+      },
+      "timestamps_ar": {
+        "ok": true,
+        "num_words": 12,
+        "sample_words": [
+          {
+            "text": "أتية",
+            "timestamp": [
+              0.0,
+              2.26
+            ]
+          },
+          {
+            "text": "أتية",
+            "timestamp": [
+              2.31,
+              2.92
+            ]
+          },
+          {
+            "text": "عنك،",
+            "timestamp": [
+              2.92,
+              3.31
+            ]
+          },
+          {
+            "text": "دربنا",
+            "timestamp": [
+              3.72,
+              4.19
+            ]
+          }
+        ]
+      },
+      "timestamps_en": {
+        "ok": true,
+        "num_words": 17,
+        "sample_words": [
+          {
+            "text": "Mr.",
+            "timestamp": [
+              0.54,
+              0.78
+            ]
+          },
+          {
+            "text": "Quilter",
+            "timestamp": [
+              0.79,
+              1.26
+            ]
+          },
+          {
+            "text": "is",
+            "timestamp": [
+              1.26,
+              1.43
+            ]
+          },
+          {
+            "text": "the",
+            "timestamp": [
+              1.43,
+              1.53
+            ]
+          }
+        ]
+      },
+      "peak_vram_gb": 2.52
+    },
+    "saudi_2b": {
+      "repo_id": "soultanyousif/cohere-transcribe-2.0-saudi",
+      "load_sec": 74.57,
+      "metrics": {
+        "sada_ar": {
+          "wer_norm_pct": 26.93,
+          "cer_norm_pct": 11.62,
+          "wer_strict_pct": 27.15,
+          "elapsed_sec": 29.91,
+          "rtfx": 21.2,
+          "wer_by_dialect": {
+            "Khaliji": 25.75,
+            "More than 1 speaker اكثر من متحدث": 25.0
+          }
+        },
+        "sada_auto": {
+          "wer_norm_pct": 42.75,
+          "cer_norm_pct": 25.01,
+          "wer_strict_pct": 42.97,
+          "elapsed_sec": 37.75,
+          "rtfx": 16.8,
+          "wer_by_dialect": {
+            "Khaliji": 36.53,
+            "More than 1 speaker اكثر من متحدث": 24.68
+          }
+        },
+        "scc_auto": {
+          "wer_norm_pct": 37.45,
+          "cer_norm_pct": 25.6,
+          "wer_strict_pct": 37.6,
+          "cs_only_wer_norm_pct": 43.44,
+          "cs_only_cer_norm_pct": 31.93,
+          "elapsed_sec": 23.42,
+          "rtfx": 25.7
+        },
+        "scc_ar": {
+          "wer_norm_pct": 37.83,
+          "cer_norm_pct": 25.85,
+          "wer_strict_pct": 37.98,
+          "cs_only_wer_norm_pct": 44.02,
+          "cs_only_cer_norm_pct": 32.3,
+          "elapsed_sec": 22.93,
+          "rtfx": 26.2
+        },
+        "en_auto": {
+          "wer_norm_pct": 3.8,
+          "cer_norm_pct": 1.59,
+          "wer_strict_pct": 3.8,
+          "elapsed_sec": 12.48,
+          "rtfx": 27.6
+        }
+      },
+      "timestamps_ar": {
+        "ok": true,
+        "num_words": 11,
+        "sample_words": [
+          {
+            "text": "هدي",
+            "timestamp": [
+              0.0,
+              0.66
+            ]
+          },
+          {
+            "text": "هدي",
+            "timestamp": [
+              2.31,
+              2.49
+            ]
+          },
+          {
+            "text": "راند",
+            "timestamp": [
+              2.92,
+              3.29
+            ]
+          },
+          {
+            "text": "دروبنا",
+            "timestamp": [
+              3.72,
+              4.18
+            ]
+          }
+        ]
+      },
+      "timestamps_en": {
+        "ok": true,
+        "num_words": 17,
+        "sample_words": [
+          {
+            "text": "mister",
+            "timestamp": [
+              0.54,
+              0.78
+            ]
+          },
+          {
+            "text": "Quilter",
+            "timestamp": [
+              0.79,
+              1.26
+            ]
+          },
+          {
+            "text": "is",
+            "timestamp": [
+              1.26,
+              1.43
+            ]
+          },
+          {
+            "text": "the",
+            "timestamp": [
+              1.43,
+              1.53
+            ]
+          }
+        ]
+      },
+      "peak_vram_gb": 5.13
+    }
+  },
+  "examples": {
+    "sada": [
+      {
+        "dialect": "Khaliji",
+        "duration": 10.9,
+        "ref": "الديرة نت الديرة دوت الديرة نت الديرة نت",
+        "base_2b_auto": "الدين، الدين، أنا، دوتنا، الدين، أنا، الدين، أنا، دوتنا، الدين، أنا.",
+        "base_nano_auto": "Atire, atire à nec, drop nec, atire à nec, atire, atire à nec, drop nec, atire à nec.",
+        "saudi_2b_auto": "هدي هدي راند دروبنا هدي راند هدي راند دروبنا هدي راند",
+        "saudi_2b_ar": "هدي هدي راند دروبنا هدي راند هدي راند دروبنا هدي راند"
+      },
+      {
+        "dialect": "Khaliji",
+        "duration": 3.34,
+        "ref": "دو تتك دوم تتك",
+        "base_2b_auto": "ドンドンドンタタクタタクドンドンドンタタク",
+        "base_nano_auto": "Ta-tak doi doi doi doi ta-tak, ta-tak doi doi doi doi.",
+        "saudi_2b_auto": "تاتاك دوم دوم دوم تاتاك تاتاك دوم دوم دوم",
+        "saudi_2b_ar": "تتاكدو دوم دوم تتاكدو دوم دوم"
+      },
+      {
+        "dialect": "Khaliji",
+        "duration": 15.33,
+        "ref": "دوم دوم تتك تتك دوم دوم تتك تتك دوم تتك تتك تتك تتك دوم دوم دوم دوم تتك تتك دوم دوم تك اها دوم تك",
+        "base_2b_auto": "タタクドンドンドンタタクタタクドンドンドンタك。タタクドンドンドンタタクタタクドンドンドンタك。あها دم دم تاك.",
+        "base_nano_auto": "Ta-tak dong dong dong ta-tak, ta-tak dong dong dong ta-tak. Ta-tak dong dong dong ta-tak, ta-tak dong dong dong ta-tak. Aha, dong dong ta-tak.",
+        "saudi_2b_auto": "دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم دوم",
+        "saudi_2b_ar": "تتاكد دوم دوم دوم تتاكد تتاكد دوم دوم تاكد تتاكد دوم دوم تاكد تتاكد دوم دوم تاكد اها دوم دوم تاكد"
+      },
+      {
+        "dialect": "Khaliji",
+        "duration": 3.67,
+        "ref": "الله يهديهم بس الله يهديهم العيال قايل لهم",
+        "base_2b_auto": "الله يهديهم بس. الله يهديهم هالعيال. قايل لهم",
+        "base_nano_auto": "الله يهديهم بس، الله يهديهم هالعيال، قايل لهم",
+        "saudi_2b_auto": "الله يهديهم بس الله يهديهم هالعيال قايل لهم",
+        "saudi_2b_ar": "الله يهديهم بس الله يهديهم هالعيال قايل لهم"
+      },
+      {
+        "dialect": "Khaliji",
+        "duration": 8.15,
+        "ref": "الف مرة رتبوا مكاتبكم رتبوها قبل لا تطلعون عشان ترجعون ثاني يوم تلقونها بمنتهى القيافة لكن",
+        "base_2b_auto": "ألف مرة. رتبوا مكاتبكم. رتبوها قبل لا تطلعون عشان ترجعون ثاني يوم تلقونها بمنتهى القيافة. لكن",
+        "base_nano_auto": "ألف مرة، رتبوا مكاتبكم، رتبوها قبل لا تطلعون عشان ترجعون ثاني يوم تلقونها بمنتهى القيافة، لكن",
+        "saudi_2b_auto": "الف مرة رتبوا مكاتبكم رتبوها قبل لا تطلعون عشان ترجعون ثاني يوم تلقونها في منتهى القيافة لكن",
+        "saudi_2b_ar": "الف مرة رتبوا مكاتبكم رتبوها قبل لا تطلعون عشان ترجعون ثاني يوم تلقونها في منتهى القيافة لكن"
+      },
+      {
+        "dialect": "Khaliji",
+        "duration": 2.26,
+        "ref": "هلا ابو محمد يالله حيه",
+        "base_2b_auto": "هلا أبو محمد. يلا حيي.",
+        "base_nano_auto": "هلا يا أبو محمد، يلا حي.",
+        "saudi_2b_auto": "يا هلا ابو محمد يلا حي",
+        "saudi_2b_ar": "هلا ابو محمد يلا حي"
+      },
+      {
+        "dialect": "Khaliji",
+        "duration": 1.95,
+        "ref": "اي غيرواضح بدري",
+        "base_2b_auto": "إيه، والمشاهيك جنب بدري.",
+        "base_nano_auto": "إيه هما المشاهير كادام بدري",
+        "saudi_2b_auto": "ايه مو المشاهيك اجا بدري",
+        "saudi_2b_ar": "ايه مو المشاهيك اجا بدري"
+      },
+      {
+        "dialect": "Khaliji",
+        "duration": 5.59,
+        "ref": "ما شاء الله عليك ديك تقوم من بدري هاهاها يلا مع السلامة هاها اهي اهي",
+        "base_2b_auto": "ما شاء الله عليك، ديك تقوم من بدري، مع السلامة.",
+        "base_nano_auto": "ما شاء الله عليك ديك تقوم من بدري مع السلامة",
+        "saudi_2b_auto": "ما شاء الله عليك ديك تقوم من بدري مع السلامة",
+        "saudi_2b_ar": "ما شاء الله عليك ديك تقوم من بدري مع السلامة"
+      }
+    ],
+    "scc_code_switch": [
+      {
+        "duration": 2.1,
+        "ref": "قلت لي إصابة Padel أجل Yeah",
+        "base_2b_auto": "قلت الإصابة تفادى الأجل.",
+        "base_nano_auto": "قلت لإصابة فهد الأجل.",
+        "saudi_2b_auto": "قلت لي اصابة فاد الاجل"
+      },
+      {
+        "duration": 6.92,
+        "ref": "وش علاقتك مع الرياضة أشوفك تلعب تنس مع الأمير عبدالعزيز الفيصل رئيس اتحاد الغولف والحين Padel وش قصتك مع الرياضة",
+        "base_2b_auto": "وش علاقتك مع الرياضة؟ أشوفك تلعب تنس مع الأمير عبد العزيز فيصل، رئيس اتحاد الجولف، والحين بادل، وش قصتك مع الرياضة؟",
+        "base_nano_auto": "وش علاقتك مع الرياضة؟ أشوفك تلعب تنس مع الأمير عبد العزيز فيصل، رئيس اتحاد الجولف، والحين بادل، وش قصتك مع",
+        "saudi_2b_auto": "وش علاقتك مع الرياضة اشوفك تلعب تنس مع الامير عزيز فيصل رئيس اتحاد الغولف والحين بادل وش قصتك"
+      },
+      {
+        "duration": 7.6,
+        "ref": "كان فيه الصالات اللي موجودة وجايبين معاهم اعتقد United states sports academy مدربين في كل أنواع الرياضة",
+        "base_2b_auto": "كان في الصالات اللي موجودة وجايبين معاهم أعتقد United States Sports Academy مدربين في كل أنواع",
+        "base_nano_auto": "كان في الصالات اللي موجودة وجايبين معاهم أعتقد United States Sports Academy مدربين في كل أنواع",
+        "saudi_2b_auto": "كان في الصالات اللي موجودة وجايبين معاهم اعتقد ينات ستيت سبورتس اكاديمي مدربين في كل انواع"
+      },
+      {
+        "duration": 6.24,
+        "ref": "انا was fortunate enough محظوظ جدا انه كان عندنا access للوالد كان ضابط متقاعد",
+        "base_2b_auto": "أنا was fortunate enough، يعني محظوظ جدا إنه كان عندنا access لأن الوالد كان ضابط من الإخوان.",
+        "base_nano_auto": "أنا was fortunate enough يعني محظوظ جدا إنه كان عندنا access لأن الوالد كان ضابط من الإخوان",
+        "saudi_2b_auto": "انا واس فورتنات اناف يعني محظوظ جدا انه كان عندنا اكسس لان الوالد كان ضابط من"
+      },
+      {
+        "duration": 7.3,
+        "ref": "ندور لهم على Sports مافيها يعني أقل احتكاك جسدي او يعني مافيه إصابات وذا",
+        "base_2b_auto": "ندور لهم على ااا sports ما فيها يعني أقل احتكاك جسدي أو يعني ما فيها إصابات.",
+        "base_nano_auto": "ندور لهم على سبورتس ما فيها يعني أقل احتكاك جسدي أو يعني ما في إصابات",
+        "saudi_2b_auto": "ندور لهم على سبورتس ما فيها يعني اقل احتكاك جسدي او يعني ما فيها اصابات"
+      },
+      {
+        "duration": 4.4,
+        "ref": "وبدينا من هناك بديت معاهم اروح معاهم كل weekend وذا",
+        "base_2b_auto": "و بدينا من هناك، بديت معاهم، و أروح معاهم كل ويكند،",
+        "base_nano_auto": "وبدينا من هناك بديت معاهم أروح معاهم كل ويكند",
+        "saudi_2b_auto": "و بدينا من هناك بديت معاهم اروح معاهم كل ويكند"
+      },
+      {
+        "duration": 6.1,
+        "ref": "فكيف تقدر كل مرة تفوز على نفسك او على الإعاقة حقتك او الHandicap حقك",
+        "base_2b_auto": "فكيف تقدر كل مرة تفوز على نفسك أو على الإعاقة حقتك أو على الhandicap",
+        "base_nano_auto": "فكيف تقدر كل مرة تفوز على نفسك أو على الإعاقة حقتك أو على الهانديكا؟",
+        "saudi_2b_auto": "فكيف تقدر اا كل مرة تفوز على نفسك او على الاعاقة حقتك او على الهاندك"
+      },
+      {
+        "duration": 4.6,
+        "ref": "الجديدة القديمة نسبيا  ايه هل لسا تلاقي وقت للرياضة Yeah",
+        "base_2b_auto": "الجديدة القديمة نسبيا هل لسه تلاقي وقت للرياضة؟",
+        "base_nano_auto": "الجديدة القديمة نسبيا هل لسه تلاقي وقت للرياضة؟",
+        "saudi_2b_auto": "الجديدة القديمة نسبيا ايه هل لسا تلاقي وقت للرياضة"
+      }
+    ],
+    "english": [
+      {
+        "ref": "MISTER QUILTER IS THE APOSTLE OF THE MIDDLE CLASSES AND WE ARE GLAD TO WELCOME HIS GOSPEL",
+        "base_2b_auto": "mister Quilter is the apostle of the middle classes, and we are glad to welcome his gospel.",
+        "base_nano_auto": "Mr. Quilter is the apostle of the middle classes, and we are glad to welcome his gospel.",
+        "saudi_2b_auto": "mister quilter is the apostle of the middle classes and we are glad to welcome his gospel"
+      },
+      {
+        "ref": "NOR IS MISTER QUILTER'S MANNER LESS INTERESTING THAN HIS MATTER",
+        "base_2b_auto": "Nor is Mister Quilter's manner less interesting than his matter.",
+        "base_nano_auto": "Nor is Mr. Quilter's manner less interesting than his matter.",
+        "saudi_2b_auto": "nor is mr quilter's manner less interesting than his matter"
+      },
+      {
+        "ref": "HE TELLS US THAT AT THIS FESTIVE SEASON OF THE YEAR WITH CHRISTMAS AND ROAST BEEF LOOMING BEFORE US SIMILES DRAWN FROM EATING AND ITS RESULTS OCCUR MOST READILY TO THE MIND",
+        "base_2b_auto": "He tells us that at this festive season of the year, with Christmas and roast beef looming before us, similes drawn from eating and its results occur most readily to the mind.",
+        "base_nano_auto": "He tells us that at this festive season of the year, with Christmas and roast beef looming before us, similes drawn from eating and its results occur most readily to the mind.",
+        "saudi_2b_auto": "he tells us that at this festive season of the year with christmas and roast beef looming before us similes drawn from eating and its results occur most readily to the mind"
+      },
+      {
+        "ref": "HE HAS GRAVE DOUBTS WHETHER SIR FREDERICK LEIGHTON'S WORK IS REALLY GREEK AFTER ALL AND CAN DISCOVER IN IT BUT LITTLE OF ROCKY ITHACA",
+        "base_2b_auto": "He has grave doubts whether Sir Frederick Leighton's work is really Greek after all, and can discover in it but little of rocky Ithaca.",
+        "base_nano_auto": "He has grave doubts whether Sir Frederick Leighton's work is really Greek after all, and can discover in it but little of Rocky Ithaca.",
+        "saudi_2b_auto": "he has grave doubts whether sir frederick layton's work is really greek after all and can discover in it but little of rocky ithaca"
+      }
+    ]
+  }
+}

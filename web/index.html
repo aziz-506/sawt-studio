@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>صَوت ستوديو — تفريغ الصوت إلى نص (Cohere Transcribe 2.0)</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23c44d23'/%3E%3Cg stroke='white' stroke-width='2.6' stroke-linecap='round'%3E%3Cline x1='7' y1='13' x2='7' y2='19'/%3E%3Cline x1='11.5' y1='9' x2='11.5' y2='23'/%3E%3Cline x1='16' y1='6' x2='16' y2='26'/%3E%3Cline x1='20.5' y1='10' x2='20.5' y2='22'/%3E%3Cline x1='25' y1='13' x2='25' y2='19'/%3E%3C/g%3E%3C/svg%3E" />
+  <meta name="description" content="تطبيق محلي شبيه بـ Whisper لتحويل الصوت والفيديو إلى نص وترجمة SRT بتوقيت الكلمات والتحديد التلقائي للغة، بنسختين للكمبيوترات المتوسطة والقوية." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="4" y1="10" x2="4" y2="14"></line>
+            <line x1="8" y1="6" x2="8" y2="18"></line>
+            <line x1="12" y1="3" x2="12" y2="21"></line>
+            <line x1="16" y1="7" x2="16" y2="17"></line>
+            <line x1="20" y1="10" x2="20" y2="14"></line>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title" data-i18n="brandTitle">صَوت ستوديو</h1>
+          <p class="brand-sub" data-i18n="brandSub">Cohere Transcribe 2.0 · محلي بالكامل</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="hw-chip" id="hwChip" title="Hardware">
+          <span class="hw-dot" id="hwDot"></span>
+          <span id="hwText">جاري فحص الجهاز...</span>
+        </div>
+        <button type="button" class="icon-btn" id="langUiToggle" aria-label="Switch UI language">EN</button>
+        <button type="button" class="icon-btn" id="themeToggle" aria-label="Toggle dark mode">
+          <svg id="themeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Control Rail -->
+    <aside class="sidebar">
+      <section class="panel" aria-label="Model selection">
+        <div class="section-label">
+          <span data-i18n="modelSection">النسخة (حسب قوة جهازك)</span>
+        </div>
+
+        <div class="model-list" id="modelList">
+          <button type="button" class="model-option selected" id="modelCard-nano" data-model="nano">
+            <div class="model-head">
+              <span class="model-name" data-i18n="nanoTitle">Nano · للكمبيوترات المتوسطة</span>
+              <span class="badge" id="badge-nano">450M</span>
+            </div>
+            <p class="model-desc" data-i18n="nanoDesc">خفيف وسريع جداً على المعالج (CPU) وكروت الشاشة المتوسطة (4–8GB)</p>
+            <div class="model-meta">
+              <span>HF ~0.9 GB</span>
+              <span>GGUF ~335 MB</span>
+            </div>
+          </button>
+
+          <button type="button" class="model-option" id="modelCard-full" data-model="full">
+            <div class="model-head">
+              <span class="model-name" data-i18n="fullTitle">2.0 الكامل · للكمبيوترات القوية</span>
+              <span class="badge" id="badge-full">2B</span>
+            </div>
+            <p class="model-desc" data-i18n="fullDesc">أعلى دقة للهجة السعودية والضوضاء والتبديل بين العربي والإنجليزي</p>
+            <div class="model-meta">
+              <span>HF ~4.3 GB</span>
+              <span>GGUF ~1.4 GB</span>
+            </div>
+          </button>
+        </div>
+
+        <div class="preload-row">
+          <button type="button" class="btn-secondary" id="preloadBtn" data-i18n="preloadBtn">تحميل النسخة مسبقاً</button>
+          <span class="badge" id="loadedBadge" data-i18n="notLoaded">غير محمّل بعد</span>
+        </div>
+
+        <details class="gguf-details">
+          <summary>
+            <span data-i18n="ggufSummary">خيارات GGUF الخفيفة (llama.cpp / transcribe.cpp)</span>
+            <span>▾</span>
+          </summary>
+          <div class="gguf-box">
+            <div class="field">
+              <label for="engineSelect" data-i18n="engineLabel">محرك التشغيل</label>
+              <select id="engineSelect" class="select-input">
+                <option value="transformers" data-i18n="engineTf">Transformers (الافتراضي — كل الميزات والتوقيت)</option>
+                <option value="gguf" data-i18n="engineGguf">خادم GGUF محلي (llama-server)</option>
+              </select>
+            </div>
+            <div class="field hidden" id="ggufUrlField">
+              <label for="ggufUrlInput" data-i18n="ggufUrlLabel">رابط llama-server المحلي</label>
+              <input id="ggufUrlInput" class="text-input" type="url" value="http://127.0.0.1:8080" dir="ltr" />
+            </div>
+            <p style="margin:6px 0 4px;" data-i18n="ggufCmdHint">أمر تشغيل GGUF المباشر عبر llama.cpp:</p>
+            <code class="code-line" id="ggufCmdCode">llama serve -hf ggml-org/cohere-transcribe-2.0-nano-GGUF</code>
+          </div>
+        </details>
+      </section>
+
+      <section class="panel" aria-label="Transcription settings">
+        <div class="section-label">
+          <span data-i18n="settingsSection">إعدادات التفريغ</span>
+        </div>
+
+        <div class="field">
+          <label for="languageSelect" data-i18n="langLabel">اللغة</label>
+          <select id="languageSelect" class="select-input">
+            <option value="auto">تحديد تلقائي للغة (Auto)</option>
+            <option value="ar">العربية (فصحى واللهجات)</option>
+            <option value="en">الإنجليزية (English)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label data-i18n="modeLabel">أسلوب التفريغ</label>
+          <div class="segmented" role="group" aria-label="Transcript style">
+            <button type="button" class="seg-btn active" id="modeVerbatim" data-mode="verbatim" data-i18n="modeVerbatim">حرفي (Verbatim)</button>
+            <button type="button" class="seg-btn" id="modeClean" data-mode="clean" data-i18n="modeClean">نظيف (Clean)</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <span data-i18n="tsToggle">توقيت كل كلمة (10ms + ملفات SRT)</span>
+          <label class="switch">
+            <input type="checkbox" id="timestampsToggle" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="panel" aria-label="Session queue">
+        <div class="section-label">
+          <span data-i18n="queueSection">سجل التفريغ</span>
+          <span id="queueCount">0</span>
+        </div>
+        <div class="queue-list" id="queueList">
+          <div class="queue-empty" data-i18n="queueEmpty">لا توجد ملفات بعد</div>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Main Stage -->
+    <section class="main-stage">
+      <div class="capture-bar">
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload audio or video files">
+          <input type="file" id="fileInput" multiple accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.opus,.flac,.webm,.mp4,.mkv,.mov,.avi" />
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent)">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <div class="drop-title" data-i18n="dropTitle">اسحب ملفات الصوت أو الفيديو هنا، أو اضغط للاختيار</div>
+          <p class="drop-hint" data-i18n="dropHint">يدعم MP3, WAV, M4A, OGG, FLAC, MP4, MKV, MOV — ملف واحد أو عدة ملفات</p>
+        </div>
+
+        <div class="mic-card">
+          <button type="button" class="mic-btn" id="micBtn" aria-label="Record from microphone">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+          </button>
+          <div class="mic-label" id="micLabel" data-i18n="micReady">تسجيل من المايكروفون</div>
+          <div class="mic-timer" id="micTimer">00:00</div>
+          <canvas id="micCanvas" width="190" height="28"></canvas>
+        </div>
+      </div>
+
+      <section class="panel stage-panel" id="stagePanel">
+        <!-- Empty state -->
+        <div class="empty-stage" id="emptyStage">
+          <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" style="color:var(--ink-muted)">
+            <path d="M9 18V5l12-2v13"></path>
+            <circle cx="6" cy="18" r="3"></circle>
+            <circle cx="18" cy="16" r="3"></circle>
+          </svg>
+          <h2 data-i18n="emptyTitle">جاهز لتحويل الصوت إلى نص بدقة عالية</h2>
+          <p data-i18n="emptyDesc">ارفع أي تسجيل صوتي أو فيديو أو سجّل مباشرة من المايكروفون — النموذج يتعرف على اللغة تلقائياً (العربية واللهجات والإنجليزية و12 لغة أخرى) ويعطيك توقيتاً لكل كلمة.</p>
+          <div class="feature-strip">
+            <span class="feature-tag" data-i18n="featAuto">تحديد تلقائي للغة</span>
+            <span class="feature-tag" data-i18n="featSaudi">سعودي + تبديل إنجليزي</span>
+            <span class="feature-tag" data-i18n="featSrt">ترجمة SRT / VTT</span>
+            <span class="feature-tag" data-i18n="featApi">متوافق مع OpenAI Whisper API</span>
+          </div>
+        </div>
+
+        <!-- Active Job View -->
+        <div id="jobView" class="hidden">
+          <div class="result-header">
+            <h2 class="result-title" id="jobFilename">audio.mp3</h2>
+            <div class="stats-row" id="jobStats"></div>
+          </div>
+
+          <div id="jobProgressBox" class="progress-box hidden">
+            <div class="progress-head">
+              <span id="jobStageText">جاري المعالجة...</span>
+              <span id="jobPctText" style="font-family:var(--font-mono)">0%</span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" id="jobProgressFill"></div>
+            </div>
+            <div class="partial-preview hidden" id="partialPreview" dir="auto"></div>
+          </div>
+
+          <div id="jobErrorBox" class="error-banner hidden"></div>
+
+          <div id="jobResultWrap" class="hidden">
+            <div class="player-wrap">
+              <audio id="audioPlayer" controls preload="metadata"></audio>
+            </div>
+
+            <div class="transcript-toolbar">
+              <div class="tabs" role="tablist">
+                <button type="button" class="tab-btn active" id="tabInteractive" data-tab="interactive" data-i18n="tabInteractive">تفاعلي (انقر على الكلمة)</button>
+                <button type="button" class="tab-btn" id="tabPlain" data-tab="plain" data-i18n="tabPlain">نص حر وتعديل</button>
+                <button type="button" class="tab-btn" id="tabSubtitles" data-tab="subtitles" data-i18n="tabSubtitles">الترجمة (SRT)</button>
+              </div>
+              <input type="search" id="searchInput" class="search-box" placeholder="ابحث داخل النص..." />
+            </div>
+
+            <div id="paneInteractive" class="transcript-body" dir="auto"></div>
+            <textarea id="panePlain" class="plain-editor hidden" dir="auto"></textarea>
+            <div id="paneSubtitles" class="transcript-body hidden"></div>
+
+            <div class="export-bar">
+              <button type="button" class="btn-primary" id="copyBtn" data-i18n="copyBtn">نسخ النص</button>
+              <div class="export-group">
+                <button type="button" class="btn-secondary" data-export="txt">TXT</button>
+                <button type="button" class="btn-secondary" data-export="srt">SRT</button>
+                <button type="button" class="btn-secondary" data-export="vtt">VTT</button>
+                <button type="button" class="btn-secondary" data-export="json">JSON</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
