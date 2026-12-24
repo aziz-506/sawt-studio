@@ -18,15 +18,32 @@ data class AndroidDictationEntry(
     val audioPath: String?
 )
 
+enum class DockSlot(val key: String, val isRightEdge: Boolean, val verticalFraction: Float) {
+    RIGHT_TOP("right_top", true, 0.25f),
+    RIGHT_MID("right_mid", true, 0.48f),
+    RIGHT_BOTTOM("right_bottom", true, 0.72f),
+    LEFT_TOP("left_top", false, 0.25f),
+    LEFT_MID("left_mid", false, 0.48f),
+    LEFT_BOTTOM("left_bottom", false, 0.72f);
+
+    companion object {
+        fun fromKey(k: String?): DockSlot = entries.firstOrNull { it.key == k } ?: RIGHT_MID
+    }
+}
+
 object DictationVault {
     private const val PREFS = "sawt_flow_prefs"
     private val _entries = MutableStateFlow<List<AndroidDictationEntry>>(emptyList())
     val entries: StateFlow<List<AndroidDictationEntry>> = _entries
 
+    private val _dockSlot = MutableStateFlow(DockSlot.RIGHT_MID)
+    val dockSlot: StateFlow<DockSlot> = _dockSlot
+
     private fun vaultFile(context: Context) = File(context.filesDir, "vault.json")
     fun recordingsDir(context: Context) = File(context.filesDir, "recordings").apply { mkdirs() }
 
     fun init(context: Context) {
+        _dockSlot.value = getDockSlot(context)
         val f = vaultFile(context)
         if (!f.isFile) {
             _entries.value = emptyList()
@@ -138,5 +155,29 @@ object DictationVault {
 
     fun setUiLang(context: Context, lang: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("ui_lang", lang).apply()
+    }
+
+    fun getDockSlot(context: Context): DockSlot {
+        val k = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("dock_slot", DockSlot.RIGHT_MID.key)
+        return DockSlot.fromKey(k)
+    }
+
+    fun setDockSlot(context: Context, slot: DockSlot) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("dock_slot", slot.key).apply()
+        _dockSlot.value = slot
+    }
+
+    fun isSoundCuesEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("sound_cues", true)
+
+    fun setSoundCuesEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("sound_cues", enabled).apply()
+    }
+
+    fun isHapticsEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("haptics", true)
+
+    fun setHapticsEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("haptics", enabled).apply()
     }
 }
