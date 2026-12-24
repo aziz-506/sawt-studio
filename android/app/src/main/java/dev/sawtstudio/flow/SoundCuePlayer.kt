@@ -8,6 +8,8 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.HapticFeedbackConstants
+import android.view.View
 import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.exp
@@ -78,6 +80,56 @@ object SoundCuePlayer {
                 vibrator.vibrate(VibrationEffect.createOneShot(10L, 70))
             }
         } catch (_: Exception) {}
+    }
+
+    /** Crisp tactile confirmation when the dragged bubble enters the bottom-center 15-min Sleep capture zone. */
+    fun playSnoozeEnterZone(context: Context, anchorView: View? = null) {
+        if (!DictationVault.isHapticsEnabled(context)) return
+        performConfirmHaptic(context, anchorView)
+    }
+
+    /** Tactile confirmation + gentle descending sleep lullaby chime on entering 15-min Sleep/Snooze. */
+    fun playSnoozeConfirm(context: Context, anchorView: View? = null) {
+        if (DictationVault.isHapticsEnabled(context)) {
+            performConfirmHaptic(context, anchorView)
+        }
+        if (!DictationVault.isSoundCuesEnabled(context)) return
+        // Soft descending lullaby chime (A4 -> E4)
+        playChimeAsync(
+            notes = listOf(
+                ToneNote(freqHz = 440.00, startMs = 0, durationMs = 74, gain = 0.14),
+                ToneNote(freqHz = 329.63, startMs = 52, durationMs = 115, gain = 0.14)
+            )
+        )
+    }
+
+    /** Crisp click haptic + gentle ascending wake chime when returning from Snooze (double-shake / wake). */
+    fun playWake(context: Context) {
+        if (DictationVault.isHapticsEnabled(context)) vibrate(context, isStrong = false)
+        if (!DictationVault.isSoundCuesEnabled(context)) return
+        // Gentle ascending wake chime (G5 -> D6)
+        playChimeAsync(
+            notes = listOf(
+                ToneNote(freqHz = 783.99, startMs = 0, durationMs = 68, gain = 0.15),
+                ToneNote(freqHz = 1174.66, startMs = 46, durationMs = 108, gain = 0.15)
+            )
+        )
+    }
+
+    private fun performConfirmHaptic(context: Context, anchorView: View?) {
+        try {
+            if (Build.VERSION.SDK_INT >= 30 && anchorView != null) {
+                if (anchorView.performHapticFeedback(HapticFeedbackConstants.CONFIRM)) {
+                    return
+                }
+            }
+            val vibrator = getVibrator(context) ?: return
+            if (Build.VERSION.SDK_INT >= 29) {
+                vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))
+            } else {
+                vibrator.vibrate(VibrationEffect.createOneShot(18L, 125))
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun vibrate(context: Context, isStrong: Boolean) {

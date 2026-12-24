@@ -1,6 +1,7 @@
 package dev.sawtstudio.flow
 
 import android.content.Context
+import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -18,6 +19,7 @@ data class AndroidDictationEntry(
     val audioPath: String?
 )
 
+@Deprecated("Replaced by FreeEdgePosition in v1.6.0; kept for MainActivity compatibility until M2")
 enum class DockSlot(val key: String, val isRightEdge: Boolean, val verticalFraction: Float) {
     RIGHT_TOP("right_top", true, 0.25f),
     RIGHT_MID("right_mid", true, 0.48f),
@@ -26,6 +28,7 @@ enum class DockSlot(val key: String, val isRightEdge: Boolean, val verticalFract
     LEFT_MID("left_mid", false, 0.48f),
     LEFT_BOTTOM("left_bottom", false, 0.72f);
 
+    @Suppress("DEPRECATION")
     companion object {
         fun fromKey(k: String?): DockSlot = entries.firstOrNull { it.key == k } ?: RIGHT_MID
     }
@@ -33,18 +36,161 @@ enum class DockSlot(val key: String, val isRightEdge: Boolean, val verticalFract
 
 object DictationVault {
     private const val PREFS = "sawt_flow_prefs"
+
+    // Legacy SharedPreferences keys (preserved verbatim — NEVER change names or types!)
+    private const val KEY_ACTIVE_MODEL = "active_model"
+    private const val KEY_LANGUAGE = "language"
+    private const val KEY_CLEAN_STYLE = "clean_style" // STRICTLY Boolean!
+    private const val KEY_UI_LANG = "ui_lang"
+    private const val KEY_DOCK_SLOT = "dock_slot"
+    private const val KEY_SOUND_CUES = "sound_cues"
+    private const val KEY_AUTO_SHOW_ON_INPUT = "auto_show_on_input"
+    private const val KEY_HAPTICS = "haptics"
+
+    // Additive v1.6.0 Contract A keys
+    private const val KEY_BLUR_PERCENT = "overlay_blur_percent"
+    private const val KEY_OPACITY_PERCENT = "overlay_opacity_percent"
+    private const val KEY_REFRACTION_PERCENT = "overlay_refraction_percent"
+    private const val KEY_BUBBLE_SIZE_DP = "overlay_bubble_size_dp"
+    private const val KEY_AUTO_SHRINK_ENABLED = "overlay_auto_shrink_enabled"
+    private const val KEY_AUTO_SHRINK_MODE = "overlay_auto_shrink_mode"
+    private const val KEY_SHRINK_IN_SEARCH = "overlay_shrink_in_search"
+    private const val KEY_IDLE_DIM_PERCENT = "overlay_idle_dim_percent"
+    private const val KEY_GLASS_STYLE = "overlay_glass_style"
+    private const val KEY_SNOOZE_MINUTES = "overlay_snooze_minutes"
+    private const val KEY_IS_RIGHT_EDGE = "overlay_is_right_edge"
+    private const val KEY_Y_FRACTION = "overlay_y_fraction"
+    private const val KEY_SNOOZE_UNTIL_MS = "overlay_snooze_until_ms"
+    private const val KEY_CLEAN_STYLE_MODE = "clean_style_mode"
+    private const val KEY_DICTIONARY_JSON = "custom_dictionary_json"
+    private const val KEY_SNIPPETS_JSON = "voice_snippets_json"
+
+    private val lock = Any()
+
+    @Volatile
+    private var prefsHydrated = false
+
+    private val snoozeState = SnoozeState()
+
     private val _entries = MutableStateFlow<List<AndroidDictationEntry>>(emptyList())
     val entries: StateFlow<List<AndroidDictationEntry>> = _entries
 
+    @Suppress("DEPRECATION")
     private val _dockSlot = MutableStateFlow(DockSlot.RIGHT_MID)
+
+    @Deprecated("Replaced by freeEdgePosition in v1.6.0; kept for MainActivity compatibility until M2")
+    @Suppress("DEPRECATION")
     val dockSlot: StateFlow<DockSlot> = _dockSlot
 
-    private fun vaultFile(context: Context) = File(context.filesDir, "vault.json")
-    fun recordingsDir(context: Context) = File(context.filesDir, "recordings").apply { mkdirs() }
+    private val _autoShowOnInput = MutableStateFlow(true)
+    val autoShowOnInput: StateFlow<Boolean> = _autoShowOnInput
+
+    private val _appearance = MutableStateFlow(OverlayAppearance.Default)
+    val appearance: StateFlow<OverlayAppearance> = _appearance
+
+    private val _freeEdgePosition = MutableStateFlow(FreeEdgePosition.Default)
+    val freeEdgePosition: StateFlow<FreeEdgePosition> = _freeEdgePosition
+
+    private val _snoozeUntilMs = MutableStateFlow(0L)
+    val snoozeUntilMs: StateFlow<Long> = _snoozeUntilMs
+    val snoozeUntilEpochMs: StateFlow<Long> get() = snoozeUntilMs
+
+    private val _dictionary = MutableStateFlow<List<DictionaryEntry>>(emptyList())
+    val dictionary: StateFlow<List<DictionaryEntry>> = _dictionary
+
+    private val _snippets = MutableStateFlow<List<VoiceSnippet>>(emptyList())
+    val snippets: StateFlow<List<VoiceSnippet>> = _snippets
+
+    private val _cleanStyleMode = MutableStateFlow("clean")
+    val cleanStyleMode: StateFlow<String> = _cleanStyleMode
+
+    private fun prefs(context: Context): SharedPreferences =
+        (context.applicationContext ?: context).getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun vaultFile(context: Context) = File((context.applicationContext ?: context).filesDir, "vault.json")
+    fun recordingsDir(context: Context) = File((context.applicationContext ?: context).filesDir, "recordings").apply { mkdirs() }
+
+    /**
+     * Thread-safe lazy hydration ensuring cold-start services (e.g. SawtAccessibilityService)
+     * always see persisted snooze expiry, appearance, free edge position, and vocabulary.
+     */
+    private fun ensurePrefsHydrated(context: Context) {
+        if (prefsHydrated) return
+        synchronized(lock) {
+            if (prefsHydrated) return
+            val p = prefs(context)
+
+            @Suppress("DEPRECATION")
+            val legacySlot = DockSlot.fromKey(p.getString(KEY_DOCK_SLOT, DockSlot.RIGHT_MID.key))
+            @Suppress("DEPRECATION")
+            _dockSlot.value = legacySlot
+
+            val showOnInput = p.getBoolean(KEY_AUTO_SHOW_ON_INPUT, true)
+            _autoShowOnInput.value = showOnInput
+
+            val loadedAppearance = OverlayAppearance(
+                blurPercent = p.getInt(KEY_BLUR_PERCENT, OverlayAppearance.DEFAULT_BLUR_PERCENT),
+                opacityPercent = p.getInt(KEY_OPACITY_PERCENT, OverlayAppearance.DEFAULT_OPACITY_PERCENT),
+                refractionPercent = p.getInt(KEY_REFRACTION_PERCENT, OverlayAppearance.DEFAULT_REFRACTION_PERCENT),
+                bubbleSizeDp = p.getInt(KEY_BUBBLE_SIZE_DP, OverlayAppearance.DEFAULT_BUBBLE_SIZE_DP),
+                autoShrinkEnabled = p.getBoolean(KEY_AUTO_SHRINK_ENABLED, true),
+                autoShrinkMode = ShrinkMode.fromKey(p.getString(KEY_AUTO_SHRINK_MODE, ShrinkMode.MINI_ICON.key)),
+                shrinkInSearchFields = p.getBoolean(KEY_SHRINK_IN_SEARCH, true),
+                idleDimPercent = p.getInt(KEY_IDLE_DIM_PERCENT, OverlayAppearance.DEFAULT_IDLE_DIM_PERCENT),
+                glassStyle = GlassStyle.fromKey(p.getString(KEY_GLASS_STYLE, GlassStyle.AUTO.key)),
+                snoozeMinutes = p.getInt(KEY_SNOOZE_MINUTES, OverlayAppearance.DEFAULT_SNOOZE_MINUTES),
+                showOnlyOnInput = showOnInput
+            ).sanitized()
+            _appearance.value = loadedAppearance
+
+            // One-time migration from legacy dock_slot ONLY if overlay_y_fraction is absent and dock_slot exists.
+            // Fresh installs default to FreeEdgePosition(isRightEdge = true, yFraction = 0.62f).
+            val loadedPos = when {
+                p.contains(KEY_Y_FRACTION) -> FreeEdgePosition(
+                    isRightEdge = p.getBoolean(KEY_IS_RIGHT_EDGE, true),
+                    yFraction = p.getFloat(KEY_Y_FRACTION, FreeEdgePosition.DEFAULT_Y_FRACTION)
+                ).sanitized()
+                p.contains(KEY_DOCK_SLOT) -> {
+                    val migrated = FreeEdgePosition.fromLegacyDockSlotKey(p.getString(KEY_DOCK_SLOT, null))
+                    p.edit()
+                        .putBoolean(KEY_IS_RIGHT_EDGE, migrated.isRightEdge)
+                        .putFloat(KEY_Y_FRACTION, migrated.yFraction)
+                        .apply()
+                    migrated
+                }
+                else -> FreeEdgePosition.Default
+            }
+            _freeEdgePosition.value = loadedPos
+
+            val now = System.currentTimeMillis()
+            val persistedSnooze = p.getLong(KEY_SNOOZE_UNTIL_MS, 0L)
+            snoozeState.hydrate(persistedSnooze, now)
+            val activeSnooze = snoozeState.snoozeUntilEpochMs.value
+            _snoozeUntilMs.value = activeSnooze
+            if (persistedSnooze > 0L && activeSnooze == 0L) {
+                p.edit().putLong(KEY_SNOOZE_UNTIL_MS, 0L).apply()
+            }
+
+            val legacyClean = readCleanBooleanSafe(p)
+            val styleMode = p.getString(KEY_CLEAN_STYLE_MODE, null)?.takeIf { it.isNotBlank() }
+                ?: if (legacyClean) "clean" else "verbatim"
+            _cleanStyleMode.value = styleMode
+
+            _dictionary.value = parseDictionaryJson(p.getString(KEY_DICTIONARY_JSON, null))
+            _snippets.value = parseSnippetsJson(p.getString(KEY_SNIPPETS_JSON, null))
+
+            prefsHydrated = true
+        }
+    }
+
+    private fun readCleanBooleanSafe(p: SharedPreferences): Boolean = try {
+        p.getBoolean(KEY_CLEAN_STYLE, true)
+    } catch (_: ClassCastException) {
+        true
+    }
 
     fun init(context: Context) {
-        _dockSlot.value = getDockSlot(context)
-        _autoShowOnInput.value = isAutoShowOnInput(context)
+        ensurePrefsHydrated(context)
         val f = vaultFile(context)
         if (!f.isFile) {
             _entries.value = emptyList()
@@ -81,6 +227,7 @@ object DictationVault {
         modelId: String,
         audioPath: String?
     ): AndroidDictationEntry {
+        ensurePrefsHydrated(context)
         val item = AndroidDictationEntry(
             id = UUID.randomUUID().toString(),
             text = text,
@@ -127,69 +274,362 @@ object DictationVault {
                 }
             )
         }
-        vaultFile(context).writeText(arr.toString())
+        try {
+            vaultFile(context).writeText(arr.toString())
+        } catch (_: Throwable) {}
     }
 
+    // =========================================================================
+    // Legacy Preference Accessors (100% Preserved Names & Types)
+    // =========================================================================
+
     fun getActiveModel(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("active_model", "nano-q4") ?: "nano-q4"
+        prefs(context).getString(KEY_ACTIVE_MODEL, "nano-q4") ?: "nano-q4"
 
     fun setActiveModel(context: Context, modelId: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("active_model", modelId).apply()
+        prefs(context).edit().putString(KEY_ACTIVE_MODEL, modelId).apply()
     }
 
     fun getLanguage(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("language", "auto") ?: "auto"
+        prefs(context).getString(KEY_LANGUAGE, "auto") ?: "auto"
 
     fun setLanguage(context: Context, lang: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("language", lang).apply()
+        prefs(context).edit().putString(KEY_LANGUAGE, lang).apply()
     }
 
     fun isCleanStyle(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("clean_style", true)
+        readCleanBooleanSafe(prefs(context))
 
     fun setCleanStyle(context: Context, clean: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("clean_style", clean).apply()
+        ensurePrefsHydrated(context)
+        val mode = if (clean) "clean" else "verbatim"
+        prefs(context).edit()
+            .putBoolean(KEY_CLEAN_STYLE, clean)
+            .putString(KEY_CLEAN_STYLE_MODE, mode)
+            .apply()
+        _cleanStyleMode.value = mode
+    }
+
+    fun getCleanStyleMode(context: Context): String {
+        ensurePrefsHydrated(context)
+        return _cleanStyleMode.value
+    }
+
+    fun setCleanStyleMode(context: Context, mode: String) {
+        ensurePrefsHydrated(context)
+        val norm = mode.trim().lowercase().ifBlank { "clean" }
+        val isClean = norm !in setOf("verbatim", "raw", "off", "false", "none", "exact")
+        prefs(context).edit()
+            .putString(KEY_CLEAN_STYLE_MODE, norm)
+            .putBoolean(KEY_CLEAN_STYLE, isClean)
+            .apply()
+        _cleanStyleMode.value = norm
     }
 
     fun getUiLang(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("ui_lang", "ar") ?: "ar"
+        prefs(context).getString(KEY_UI_LANG, "ar") ?: "ar"
 
     fun setUiLang(context: Context, lang: String) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("ui_lang", lang).apply()
+        prefs(context).edit().putString(KEY_UI_LANG, lang).apply()
     }
 
+    @Deprecated("Replaced by getFreeEdgePosition in v1.6.0; kept for MainActivity compatibility until M2")
+    @Suppress("DEPRECATION")
     fun getDockSlot(context: Context): DockSlot {
-        val k = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("dock_slot", DockSlot.RIGHT_MID.key)
+        val k = prefs(context).getString(KEY_DOCK_SLOT, DockSlot.RIGHT_MID.key)
         return DockSlot.fromKey(k)
     }
 
+    @Deprecated("Replaced by setFreeEdgePosition in v1.6.0; kept for MainActivity compatibility until M2")
+    @Suppress("DEPRECATION")
     fun setDockSlot(context: Context, slot: DockSlot) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("dock_slot", slot.key).apply()
+        ensurePrefsHydrated(context)
+        prefs(context).edit().putString(KEY_DOCK_SLOT, slot.key).apply()
         _dockSlot.value = slot
+        setFreeEdgePosition(context, FreeEdgePosition.fromLegacyDockSlot(slot))
     }
 
     fun isSoundCuesEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("sound_cues", true)
+        prefs(context).getBoolean(KEY_SOUND_CUES, true)
 
     fun setSoundCuesEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("sound_cues", enabled).apply()
+        prefs(context).edit().putBoolean(KEY_SOUND_CUES, enabled).apply()
     }
 
-    private val _autoShowOnInput = MutableStateFlow(true)
-    val autoShowOnInput: StateFlow<Boolean> = _autoShowOnInput
-
-    fun isAutoShowOnInput(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("auto_show_on_input", true)
+    fun isAutoShowOnInput(context: Context): Boolean {
+        ensurePrefsHydrated(context)
+        return _autoShowOnInput.value
+    }
 
     fun setAutoShowOnInput(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("auto_show_on_input", enabled).apply()
+        ensurePrefsHydrated(context)
+        prefs(context).edit().putBoolean(KEY_AUTO_SHOW_ON_INPUT, enabled).apply()
         _autoShowOnInput.value = enabled
+        _appearance.value = _appearance.value.copy(showOnlyOnInput = enabled)
     }
 
     fun isHapticsEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("haptics", true)
+        prefs(context).getBoolean(KEY_HAPTICS, true)
 
     fun setHapticsEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("haptics", enabled).apply()
+        prefs(context).edit().putBoolean(KEY_HAPTICS, enabled).apply()
+    }
+
+    // =========================================================================
+    // Contract A — Overlay Appearance, Free Edge Position, Snooze & Vocabulary
+    // =========================================================================
+
+    fun getAppearance(context: Context): OverlayAppearance {
+        ensurePrefsHydrated(context)
+        return _appearance.value
+    }
+
+    fun setAppearance(context: Context, value: OverlayAppearance) {
+        ensurePrefsHydrated(context)
+        val clean = value.sanitized()
+        prefs(context).edit()
+            .putInt(KEY_BLUR_PERCENT, clean.blurPercent)
+            .putInt(KEY_OPACITY_PERCENT, clean.opacityPercent)
+            .putInt(KEY_REFRACTION_PERCENT, clean.refractionPercent)
+            .putInt(KEY_BUBBLE_SIZE_DP, clean.bubbleSizeDp)
+            .putBoolean(KEY_AUTO_SHRINK_ENABLED, clean.autoShrinkEnabled)
+            .putString(KEY_AUTO_SHRINK_MODE, clean.autoShrinkMode.key)
+            .putBoolean(KEY_SHRINK_IN_SEARCH, clean.shrinkInSearchFields)
+            .putInt(KEY_IDLE_DIM_PERCENT, clean.idleDimPercent)
+            .putString(KEY_GLASS_STYLE, clean.glassStyle.key)
+            .putInt(KEY_SNOOZE_MINUTES, clean.snoozeMinutes)
+            .putBoolean(KEY_AUTO_SHOW_ON_INPUT, clean.showOnlyOnInput)
+            .apply()
+        _appearance.value = clean
+        _autoShowOnInput.value = clean.showOnlyOnInput
+    }
+
+    fun updateAppearance(
+        context: Context,
+        transform: (OverlayAppearance) -> OverlayAppearance
+    ): OverlayAppearance {
+        val next = transform(getAppearance(context)).sanitized()
+        setAppearance(context, next)
+        return next
+    }
+
+    fun resetAppearance(context: Context, resetPosition: Boolean = false) {
+        setAppearance(context, OverlayAppearance.Default)
+        if (resetPosition) {
+            resetFreeEdgePosition(context)
+        }
+    }
+
+    fun getFreeEdgePosition(context: Context): FreeEdgePosition {
+        ensurePrefsHydrated(context)
+        return _freeEdgePosition.value
+    }
+
+    fun setFreeEdgePosition(context: Context, position: FreeEdgePosition) {
+        ensurePrefsHydrated(context)
+        val clean = position.sanitized()
+        prefs(context).edit()
+            .putBoolean(KEY_IS_RIGHT_EDGE, clean.isRightEdge)
+            .putFloat(KEY_Y_FRACTION, clean.yFraction)
+            .apply()
+        _freeEdgePosition.value = clean
+    }
+
+    fun resetFreeEdgePosition(context: Context) {
+        setFreeEdgePosition(context, FreeEdgePosition.Default)
+    }
+
+    fun startSnooze(
+        context: Context,
+        durationMinutes: Int = getAppearance(context).snoozeMinutes,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long {
+        ensurePrefsHydrated(context)
+        val until = snoozeState.startSnooze(durationMinutes, nowMs)
+        prefs(context).edit().putLong(KEY_SNOOZE_UNTIL_MS, until).apply()
+        _snoozeUntilMs.value = until
+        return until
+    }
+
+    fun endSnooze(context: Context) {
+        ensurePrefsHydrated(context)
+        snoozeState.endSnooze()
+        prefs(context).edit().putLong(KEY_SNOOZE_UNTIL_MS, 0L).apply()
+        _snoozeUntilMs.value = 0L
+    }
+
+    fun isSnoozed(context: Context, nowMs: Long = System.currentTimeMillis()): Boolean {
+        ensurePrefsHydrated(context)
+        val active = snoozeState.isSnoozed(nowMs)
+        if (!active && _snoozeUntilMs.value > 0L) {
+            snoozeState.endSnooze()
+            _snoozeUntilMs.value = 0L
+            prefs(context).edit().putLong(KEY_SNOOZE_UNTIL_MS, 0L).apply()
+        }
+        return active
+    }
+
+    fun isSnoozed(nowMs: Long = System.currentTimeMillis()): Boolean =
+        snoozeState.isSnoozed(nowMs)
+
+    fun remainingSnoozeSeconds(context: Context, nowMs: Long = System.currentTimeMillis()): Long {
+        ensurePrefsHydrated(context)
+        return snoozeState.remainingSeconds(nowMs)
+    }
+
+    fun remainingSeconds(nowMs: Long = System.currentTimeMillis()): Long =
+        snoozeState.remainingSeconds(nowMs)
+
+    fun remainingSnoozeMinutesCeil(context: Context, nowMs: Long = System.currentTimeMillis()): Int {
+        ensurePrefsHydrated(context)
+        return snoozeState.remainingMinutesCeil(nowMs)
+    }
+
+    fun getDictionary(context: Context): List<DictionaryEntry> {
+        ensurePrefsHydrated(context)
+        return _dictionary.value
+    }
+
+    fun setDictionary(context: Context, items: List<DictionaryEntry>) {
+        ensurePrefsHydrated(context)
+        val normalized = items
+            .filter { it.spoken.isNotBlank() && it.replacement.isNotBlank() }
+            .map { item ->
+                item.copy(
+                    id = item.id.ifBlank { UUID.randomUUID().toString() },
+                    spoken = item.spoken.trim(),
+                    replacement = item.replacement.trim()
+                )
+            }
+        val arr = JSONArray()
+        for (item in normalized) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("spoken", item.spoken)
+                    put("replacement", item.replacement)
+                }
+            )
+        }
+        prefs(context).edit().putString(KEY_DICTIONARY_JSON, arr.toString()).apply()
+        _dictionary.value = normalized
+    }
+
+    fun upsertDictionaryEntry(context: Context, entry: DictionaryEntry) {
+        ensurePrefsHydrated(context)
+        if (entry.spoken.isBlank() || entry.replacement.isBlank()) return
+        val id = entry.id.ifBlank { UUID.randomUUID().toString() }
+        val cleanEntry = entry.copy(id = id, spoken = entry.spoken.trim(), replacement = entry.replacement.trim())
+        val existing = _dictionary.value
+        val next = if (existing.any { it.id == id }) {
+            existing.map { if (it.id == id) cleanEntry else it }
+        } else {
+            listOf(cleanEntry) + existing
+        }
+        setDictionary(context, next)
+    }
+
+    fun deleteDictionaryEntry(context: Context, id: String) {
+        ensurePrefsHydrated(context)
+        setDictionary(context, _dictionary.value.filterNot { it.id == id })
+    }
+
+    fun getSnippets(context: Context): List<VoiceSnippet> {
+        ensurePrefsHydrated(context)
+        return _snippets.value
+    }
+
+    fun setSnippets(context: Context, items: List<VoiceSnippet>) {
+        ensurePrefsHydrated(context)
+        val normalized = items
+            .filter { it.trigger.isNotBlank() && it.expansion.isNotBlank() }
+            .map { item ->
+                item.copy(
+                    id = item.id.ifBlank { UUID.randomUUID().toString() },
+                    trigger = item.trigger.trim(),
+                    expansion = item.expansion.trim()
+                )
+            }
+        val arr = JSONArray()
+        for (item in normalized) {
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("trigger", item.trigger)
+                    put("expansion", item.expansion)
+                }
+            )
+        }
+        prefs(context).edit().putString(KEY_SNIPPETS_JSON, arr.toString()).apply()
+        _snippets.value = normalized
+    }
+
+    fun upsertSnippet(context: Context, snippet: VoiceSnippet) {
+        ensurePrefsHydrated(context)
+        if (snippet.trigger.isBlank() || snippet.expansion.isBlank()) return
+        val id = snippet.id.ifBlank { UUID.randomUUID().toString() }
+        val cleanSnippet = snippet.copy(id = id, trigger = snippet.trigger.trim(), expansion = snippet.expansion.trim())
+        val existing = _snippets.value
+        val next = if (existing.any { it.id == id }) {
+            existing.map { if (it.id == id) cleanSnippet else it }
+        } else {
+            listOf(cleanSnippet) + existing
+        }
+        setSnippets(context, next)
+    }
+
+    fun deleteSnippet(context: Context, id: String) {
+        ensurePrefsHydrated(context)
+        setSnippets(context, _snippets.value.filterNot { it.id == id })
+    }
+
+    private fun parseDictionaryJson(raw: String?): List<DictionaryEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = ArrayList<DictionaryEntry>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val spoken = o.optString("spoken", "").trim()
+                val replacement = o.optString("replacement", "").trim()
+                if (spoken.isNotEmpty() && replacement.isNotEmpty()) {
+                    list.add(
+                        DictionaryEntry(
+                            id = o.optString("id", "").ifBlank { UUID.randomUUID().toString() },
+                            spoken = spoken,
+                            replacement = replacement
+                        )
+                    )
+                }
+            }
+            list
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun parseSnippetsJson(raw: String?): List<VoiceSnippet> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = ArrayList<VoiceSnippet>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val trigger = o.optString("trigger", "").trim()
+                val expansion = o.optString("expansion", "").trim()
+                if (trigger.isNotEmpty() && expansion.isNotEmpty()) {
+                    list.add(
+                        VoiceSnippet(
+                            id = o.optString("id", "").ifBlank { UUID.randomUUID().toString() },
+                            trigger = trigger,
+                            expansion = expansion
+                        )
+                    )
+                }
+            }
+            list
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 }

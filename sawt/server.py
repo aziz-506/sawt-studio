@@ -119,19 +119,37 @@ def index() -> HTMLResponse:
 
 @app.get("/assets/{file_path:path}")
 def serve_web_asset(file_path: str) -> FileResponse:
-    target = (WEB_DIR / "assets" / file_path).resolve()
     assets_root = (WEB_DIR / "assets").resolve()
-    if not str(target).startswith(str(assets_root)) or not target.is_file():
+    try:
+        target = (assets_root / file_path).resolve()
+    except (ValueError, OSError):
+        raise HTTPException(status_code=404, detail="Asset not found.") from None
+    if not target.is_relative_to(assets_root) or not target.is_file():
         raise HTTPException(status_code=404, detail="Asset not found.")
     return FileResponse(target)
 
 
 @app.get("/sample/{file_path:path}")
 def serve_sample_asset(file_path: str) -> FileResponse:
-    target = (WEB_DIR / "sample" / file_path).resolve()
     sample_root = (WEB_DIR / "sample").resolve()
-    if not str(target).startswith(str(sample_root)) or not target.is_file():
+    try:
+        target = (sample_root / file_path).resolve()
+    except (ValueError, OSError):
+        raise HTTPException(status_code=404, detail="Sample not found.") from None
+    if not target.is_relative_to(sample_root) or not target.is_file():
         raise HTTPException(status_code=404, detail="Sample not found.")
+    return FileResponse(target)
+
+
+@app.get("/brand/{file_path:path}")
+def serve_brand_asset(file_path: str) -> FileResponse:
+    brand_root = (WEB_DIR / "brand").resolve()
+    try:
+        target = (brand_root / file_path).resolve()
+    except (ValueError, OSError):
+        raise HTTPException(status_code=404, detail="Brand asset not found.") from None
+    if not target.is_relative_to(brand_root) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Brand asset not found.")
     return FileResponse(target)
 
 

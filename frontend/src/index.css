@@ -1,6 +1,21 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  color-scheme: light;
+  --sawt-vermilion: #ff421c;
+  --sawt-vermilion-hover: #e63612;
+  --sawt-bg: #faf8f7;
+  --sawt-surface: #ffffff;
+  --sawt-surface-2: #f2edea;
+  --sawt-border: #eae4e1;
+  --sawt-text: #161210;
+  --sawt-muted: #6e635e;
+  --glass-surface: #ffffff;
+}
+
+.dark {
+  color-scheme: dark;
   --sawt-vermilion: #ff421c;
   --sawt-vermilion-hover: #e63612;
   --sawt-bg: #0e0b0a;
@@ -8,7 +23,8 @@
   --sawt-surface-2: #211b19;
   --sawt-border: #2c2421;
   --sawt-text: #ffffff;
-  --sawt-muted: #a69c98;
+  --sawt-muted: #a89d99;
+  --glass-surface: #171312;
 }
 
 * {
@@ -31,4 +47,52 @@ body {
 
 .font-mono-code {
   font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+/* Pure compositor animations for recording waveform dots & transcribing shimmer (0 React re-renders) */
+@keyframes sawt-dot-pulse {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+    opacity: 0.65;
+  }
+  45% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+  70% {
+    transform: scaleY(0.55);
+    opacity: 0.85;
+  }
+}
+
+@keyframes sawt-shimmer {
+  0%,
+  100% {
+    transform: scale(0.75);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.2);
+    opacity: 1;
+  }
+}
+
+.sawt-eq-dot {
+  transform-origin: center;
+  animation: sawt-dot-pulse 920ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.sawt-shimmer-dot {
+  transform-origin: center;
+  animation: sawt-shimmer 1100ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sawt-eq-dot,
+  .sawt-shimmer-dot {
+    animation: none;
+    transform: scaleY(0.7);
+    opacity: 0.9;
+  }
 }

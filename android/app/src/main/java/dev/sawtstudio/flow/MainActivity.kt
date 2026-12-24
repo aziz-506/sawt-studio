@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -48,6 +49,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -77,7 +80,8 @@ fun SawtFlowLiquidGlassApp() {
     val pillRunning by FloatingPillService.running.collectAsState()
     val dlState by ModelManager.downloadState.collectAsState()
     val entries by DictationVault.entries.collectAsState()
-    val dockSlot by DictationVault.dockSlot.collectAsState()
+    val appearance by DictationVault.appearance.collectAsState()
+    val snoozeUntilMs by DictationVault.snoozeUntilMs.collectAsState()
     val accessibilityConnected by SawtAccessibilityService.serviceConnected.collectAsState()
 
     var activeModel by remember { mutableStateOf(DictationVault.getActiveModel(context)) }
@@ -85,10 +89,21 @@ fun SawtFlowLiquidGlassApp() {
     var cleanStyle by remember { mutableStateOf(DictationVault.isCleanStyle(context)) }
     var soundCues by remember { mutableStateOf(DictationVault.isSoundCuesEnabled(context)) }
     var haptics by remember { mutableStateOf(DictationVault.isHapticsEnabled(context)) }
-    var autoShowOnInput by remember { mutableStateOf(DictationVault.isAutoShowOnInput(context)) }
     var userStoppedManually by remember { mutableStateOf(false) }
     var modelRefreshTick by remember { mutableIntStateOf(0) }
     var lastErrorText by remember { mutableStateOf(CrashGuard.readLastError(context)) }
+
+    // Live 1-second snooze ticker
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(snoozeUntilMs) {
+        while (snoozeUntilMs > System.currentTimeMillis()) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+        nowMs = System.currentTimeMillis()
+    }
+    val snoozeRemainingSec = if (snoozeUntilMs > nowMs) ((snoozeUntilMs - nowMs - 1L) / 1000L) + 1L else 0L
+    val isSnoozed = snoozeRemainingSec > 0L
 
     // In-app live mic + offline transcription test state
     val testRecorder = remember { AudioRecorder16k() }
@@ -118,6 +133,7 @@ fun SawtFlowLiquidGlassApp() {
                 hasOverlay = Settings.canDrawOverlays(context)
                 hasAccessibility = SawtAccessibilityService.isEnabled(context)
                 lastErrorText = CrashGuard.readLastError(context)
+                nowMs = System.currentTimeMillis()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -128,9 +144,8 @@ fun SawtFlowLiquidGlassApp() {
         hasAccessibility = SawtAccessibilityService.isEnabled(context)
     }
 
-    // Wispr Flow zero-friction auto-arm while MainActivity is in foreground (Android 15 FGS eligible!)
-    LaunchedEffect(hasMic, hasOverlay, userStoppedManually) {
-        if (hasMic && hasOverlay && !FloatingPillService.running.value && !userStoppedManually) {
+    LaunchedEffect(hasMic, hasOverlay, userStoppedManually, isSnoozed) {
+        if (hasMic && hasOverlay && !FloatingPillService.running.value && !userStoppedManually && !isSnoozed) {
             FloatingPillService.start(context)
         }
     }
@@ -153,7 +168,7 @@ fun SawtFlowLiquidGlassApp() {
         ModelManager.isDownloaded(context, activeModel)
     }
 
-    // Real GPU GraphicsLayers for AGSL Liquid Glass Backdrop Refraction!
+    // Real GPU GraphicsLayers for AGSL Liquid Glass Backdrop Refraction
     val ambientLayer = rememberGraphicsLayer()
     val contentLayer = rememberGraphicsLayer()
     val backdrops = remember(ambientLayer, contentLayer) {
@@ -176,7 +191,6 @@ fun SawtFlowLiquidGlassApp() {
     ) {
         MaterialTheme(colorScheme = colorScheme) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // Capture layer #2: Backdrop + Scrolling Content (bent by the floating Liquid Glass Tab Bar!)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -187,8 +201,6 @@ fun SawtFlowLiquidGlassApp() {
                             drawLayer(contentLayer)
                         }
                 ) {
-                    // Capture layer #1: Vibrant animated #FF421C Vermilion + Light Ribbon Backdrop
-                    // (physically refracted through EVERY LiquidGlassCard & LiquidGlassButton!)
                     SawtVermilionGlassBackdrop(
                         modifier = Modifier
                             .fillMaxSize()
@@ -205,7 +217,7 @@ fun SawtFlowLiquidGlassApp() {
                             .fillMaxSize()
                             .statusBarsPadding()
                     ) {
-                        // Top Brand Header Bar with Liquid Glass Language Pill
+                        // Top Brand Header Bar
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -228,7 +240,7 @@ fun SawtFlowLiquidGlassApp() {
                                         mood = when {
                                             testRecording -> MascotMood.LISTENING
                                             testProcessing -> MascotMood.THINKING
-                                            pillRunning -> MascotMood.LISTENING
+                                            pillRunning && !isSnoozed -> MascotMood.LISTENING
                                             else -> MascotMood.IDLE
                                         },
                                         voiceAmp = if (testRecording) testAmp else if (pillRunning) 0.55f else 0.22f
@@ -276,12 +288,14 @@ fun SawtFlowLiquidGlassApp() {
                                 0 -> FlowHomeScreen(
                                     isAr = isAr,
                                     pillRunning = pillRunning,
+                                    isSnoozed = isSnoozed,
+                                    snoozeRemainingSec = snoozeRemainingSec,
+                                    appearance = appearance,
                                     hasMic = hasMic,
                                     hasOverlay = hasOverlay,
                                     hasAccessibility = hasAccessibility,
                                     modelReady = activeDownloaded,
                                     dlState = dlState,
-                                    selectedDock = dockSlot,
                                     testRecording = testRecording,
                                     testProcessing = testProcessing,
                                     testAmp = testAmp,
@@ -291,9 +305,20 @@ fun SawtFlowLiquidGlassApp() {
                                         CrashGuard.clear(context)
                                         lastErrorText = null
                                     },
-                                    onSelectDock = { slot ->
+                                    onUpdateAppearance = { updated ->
+                                        DictationVault.setAppearance(context, updated)
+                                    },
+                                    onResetAppearance = {
+                                        DictationVault.resetAppearance(context, resetPosition = true)
                                         SoundCuePlayer.playSnapTick(context)
-                                        DictationVault.setDockSlot(context, slot)
+                                    },
+                                    onSnoozeNow = {
+                                        SoundCuePlayer.playCancel(context)
+                                        FloatingPillService.snooze(context, appearance.snoozeMinutes)
+                                    },
+                                    onWakeNow = {
+                                        SoundCuePlayer.playStart(context)
+                                        FloatingPillService.wakeNow(context)
                                     },
                                     onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                                     onRequestOverlay = {
@@ -344,6 +369,7 @@ fun SawtFlowLiquidGlassApp() {
                                             FloatingPillService.stop(context)
                                         } else {
                                             userStoppedManually = false
+                                            DictationVault.endSnooze(context)
                                             SoundCuePlayer.playStart(context)
                                             FloatingPillService.start(context)
                                         }
@@ -458,9 +484,12 @@ fun SawtFlowLiquidGlassApp() {
                                     cleanStyle = cleanStyle,
                                     soundCues = soundCues,
                                     haptics = haptics,
-                                    autoShowOnInput = autoShowOnInput,
+                                    appearance = appearance,
                                     dlState = dlState,
                                     refreshTick = modelRefreshTick,
+                                    onUpdateAppearance = { updated ->
+                                        DictationVault.setAppearance(context, updated)
+                                    },
                                     onDownload = { id ->
                                         scope.launch {
                                             ModelManager.downloadAndLoad(context, id)
@@ -497,10 +526,6 @@ fun SawtFlowLiquidGlassApp() {
                                     onHapticsChange = { enabled ->
                                         haptics = enabled
                                         DictationVault.setHapticsEnabled(context, enabled)
-                                    },
-                                    onAutoShowChange = { enabled ->
-                                        autoShowOnInput = enabled
-                                        DictationVault.setAutoShowOnInput(context, enabled)
                                     }
                                 )
                             }
@@ -508,7 +533,7 @@ fun SawtFlowLiquidGlassApp() {
                     }
                 }
 
-                // Floating REAL AGSL Liquid Glass Bottom Dock (physically refracts scrolling content underneath!)
+                // Floating REAL AGSL Liquid Glass Bottom Dock
                 val navTabs = remember(isAr) {
                     listOf(
                         Triple(0, Icons.Rounded.Mic, if (isAr) "الرئيسية" else "Flow"),
@@ -567,19 +592,24 @@ private fun GlassPanelCard(
 private fun FlowHomeScreen(
     isAr: Boolean,
     pillRunning: Boolean,
+    isSnoozed: Boolean,
+    snoozeRemainingSec: Long,
+    appearance: OverlayAppearance,
     hasMic: Boolean,
     hasOverlay: Boolean,
     hasAccessibility: Boolean,
     modelReady: Boolean,
     dlState: DownloadUiState,
-    selectedDock: DockSlot,
     testRecording: Boolean,
     testProcessing: Boolean,
     testAmp: Float,
     testResult: String?,
     lastErrorText: String?,
     onClearError: () -> Unit,
-    onSelectDock: (DockSlot) -> Unit,
+    onUpdateAppearance: (OverlayAppearance) -> Unit,
+    onResetAppearance: () -> Unit,
+    onSnoozeNow: () -> Unit,
+    onWakeNow: () -> Unit,
     onRequestMic: () -> Unit,
     onRequestOverlay: () -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -601,6 +631,44 @@ private fun FlowHomeScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 118.dp)
     ) {
+        // Active 15-Minute Snooze Banner (if snoozed)
+        if (isSnoozed) {
+            item {
+                val mm = snoozeRemainingSec / 60L
+                val ss = snoozeRemainingSec % 60L
+                val clock = String.format(Locale.US, "%02d:%02d", mm, ss)
+                GlassPanelCard(contentPadding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAr) "الفقاعة في وضع النوم ($clock)" else "Bubble Snoozed ($clock)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (isAr) "ستعود تلقائياً بعد انتهاء الوقت، أو هز الجوال مرتين" else "Returns automatically, or double-shake to wake",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFFD8CCC8)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        LiquidGlassButton(
+                            onClick = onWakeNow,
+                            tintedVermilion = true,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
+                        ) {
+                            Text(if (isAr) "إيقاظ الآن" else "Wake Now", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+
         // Signature #FF421C Vermilion Liquid Glass Hero Card
         item {
             GlassPanelCard(
@@ -614,9 +682,9 @@ private fun FlowHomeScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(86.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .border(1.8.dp, Color(0xAAFFFFFF), RoundedCornerShape(24.dp))
+                            .size(82.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .border(1.8.dp, Color(0xAAFFFFFF), RoundedCornerShape(22.dp))
                             .clickable {
                                 mascotHappy = true
                                 onTapMascot()
@@ -628,7 +696,7 @@ private fun FlowHomeScreen(
                                 testRecording -> MascotMood.LISTENING
                                 testProcessing -> MascotMood.THINKING
                                 mascotHappy -> MascotMood.HAPPY
-                                pillRunning -> MascotMood.LISTENING
+                                pillRunning && !isSnoozed -> MascotMood.LISTENING
                                 else -> MascotMood.IDLE
                             },
                             voiceAmp = if (testRecording) testAmp else if (pillRunning) 0.62f else 0.25f
@@ -637,46 +705,68 @@ private fun FlowHomeScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isAr) "تكلّم في أي تطبيق" else "Speak in any app",
-                            fontSize = 21.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = SawtBrand.White
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (isAr)
-                                "تظهر فقاعة صَوت الزجاجية تلقائياً فوق الكيبورد عند فتح أي خانة بحث أو محادثة."
+                                "فقاعة مدمجة مثل Wispr Flow · اسحبها بحرية لأي حافة أو للأسفل لوضع النوم ${appearance.snoozeMinutes} دقيقة."
                             else
-                                "Your Liquid Glass Sawt buddy pops up above the keyboard in any search bar or chat.",
-                            fontSize = 12.5.sp,
+                                "Compact Wispr-style bubble · drag freely to any edge or down to snooze ${appearance.snoozeMinutes}m.",
+                            fontSize = 12.sp,
                             color = Color(0xF5FFFFFF),
-                            lineHeight = 19.sp
+                            lineHeight = 18.sp
                         )
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                LiquidGlassButton(
-                    onClick = onTogglePill,
-                    tintedDark = pillRunning,
-                    tintedVermilion = false,
-                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        if (pillRunning) Icons.Rounded.StopCircle else Icons.Rounded.Mic,
-                        contentDescription = null,
-                        tint = SawtBrand.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = if (pillRunning) {
-                            if (isAr) "إيقاف الفقاعة العائمة" else "Stop Floating Buddy"
-                        } else {
-                            if (isAr) "تشغيل الفقاعة العائمة الآن" else "Start Floating Buddy"
-                        },
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.5.sp,
-                        color = SawtBrand.White
-                    )
+                    LiquidGlassButton(
+                        onClick = onTogglePill,
+                        tintedDark = pillRunning,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            if (pillRunning) Icons.Rounded.StopCircle else Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = SawtBrand.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (pillRunning) {
+                                if (isAr) "إيقاف الفقاعة" else "Stop Bubble"
+                            } else {
+                                if (isAr) "تشغيل الفقاعة" else "Start Bubble"
+                            },
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 13.5.sp,
+                            color = SawtBrand.White,
+                            maxLines = 1
+                        )
+                    }
+                    if (pillRunning && !isSnoozed) {
+                        LiquidGlassButton(
+                            onClick = onSnoozeNow,
+                            modifier = Modifier.height(48.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(Icons.Rounded.Bedtime, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isAr) "نوم ${appearance.snoozeMinutes}د" else "Snooze ${appearance.snoozeMinutes}m",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -728,7 +818,17 @@ private fun FlowHomeScreen(
             }
         }
 
-        // Live In-App Test Dictation Card (lets the user verify mic & Arabic/English transcription in 1 tap!)
+        // Live Liquid Glass Customization Card (Blur, Opacity, Refraction, Size & Style — Zero Blue Boxes!)
+        item {
+            LiquidGlassAppearanceCard(
+                isAr = isAr,
+                appearance = appearance,
+                onUpdate = onUpdateAppearance,
+                onReset = onResetAppearance
+            )
+        }
+
+        // Live In-App Test Dictation Card
         if (modelReady && hasMic) {
             item {
                 GlassPanelCard {
@@ -796,29 +896,6 @@ private fun FlowHomeScreen(
                         }
                     }
                 }
-            }
-        }
-
-        // Magnetic 6-Slot Edge Dock Picker inside Liquid Glass Card
-        item {
-            GlassPanelCard {
-                Text(
-                    text = if (isAr) "موقع تثبيت الفقاعة على طرف الشاشة" else "Magnetic Edge Dock Slot",
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = SawtBrand.White
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = if (isAr)
-                        "تنجذب الفقاعة لأحد هذه المواضع الـ 6 تلقائياً ولا تعلق بنص الشاشة أبداً."
-                    else
-                        "Snaps cleanly to one of 6 edge positions — never blocks the center of your screen.",
-                    fontSize = 12.sp,
-                    color = Color(0xFFD8CCC8)
-                )
-                Spacer(Modifier.height(12.dp))
-                DockPositionPicker(selected = selectedDock, onSelect = onSelectDock)
             }
         }
 
@@ -934,7 +1011,6 @@ private fun FlowHomeScreen(
             }
         }
 
-        // Only shown if CrashGuard captured an exception (easy troubleshooting!)
         if (!lastErrorText.isNullOrBlank()) {
             item {
                 GlassPanelCard(contentPadding = PaddingValues(14.dp)) {
@@ -970,67 +1046,194 @@ private fun FlowHomeScreen(
 }
 
 @Composable
-private fun DockPositionPicker(selected: DockSlot, onSelect: (DockSlot) -> Unit) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+private fun LiquidGlassAppearanceCard(
+    isAr: Boolean,
+    appearance: OverlayAppearance,
+    onUpdate: (OverlayAppearance) -> Unit,
+    onReset: () -> Unit
+) {
+    GlassPanelCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isAr) "مظهر الفقاعة والزجاج السائل" else "Bubble & Liquid Glass Optics",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = SawtBrand.White
+                )
+                Text(
+                    text = if (isAr) "يتحدث مباشرة على الفقاعة العائمة بدون أي مربعات" else "Updates your live floating bubble instantly",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFFD8CCC8)
+                )
+            }
+            Text(
+                text = if (isAr) "إعادة ضبط" else "Reset",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFFFA58F),
+                modifier = Modifier.clickable { onReset() }
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Live Interactive Optical Preview Stage
+        val previewTint = when (appearance.glassStyle) {
+            GlassStyle.CLEAR_LIGHT -> Color.White.copy(alpha = appearance.opacityAlpha() * 0.42f)
+            GlassStyle.OBSIDIAN_DARK -> Color(0xFF140F0E).copy(alpha = appearance.opacityAlpha() * 0.85f)
+            GlassStyle.VERMILION_TINT -> SawtBrand.Vermilion.copy(alpha = appearance.opacityAlpha() * 0.88f)
+            GlassStyle.AUTO -> Color(0xFF1A1413).copy(alpha = appearance.opacityAlpha() * 0.68f)
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(132.dp)
+                .height(92.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(Color(0x450A0706))
-                .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(18.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        listOf(Color(0xFF28130E), Color(0xFFFF421C).copy(alpha = 0.55f), Color(0xFF171312))
+                    )
+                )
+                .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween
+            LiquidGlassSurface(
+                modifier = Modifier.size(appearance.bubbleSizeDp.dp),
+                cornerRadius = appearance.bubbleCornerRadiusDp().dp,
+                tintColor = previewTint,
+                blurRadius = (appearance.blurRadiusPx() / 2.2f).coerceAtLeast(1f).dp,
+                refractStrength = appearance.refractionStrengthDp().dp,
+                dispersion = appearance.dispersionDp().dp
             ) {
-                listOf(DockSlot.LEFT_TOP, DockSlot.LEFT_MID, DockSlot.LEFT_BOTTOM).forEach { slot ->
-                    DockSlotPill(active = selected == slot) { onSelect(slot) }
-                }
-            }
-
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Icon(Icons.Rounded.Smartphone, null, tint = Color(0x70FFFFFF), modifier = Modifier.size(28.dp))
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = selected.key.replace("_", " · ").uppercase(),
-                    fontSize = 10.sp,
-                    color = Color(0xFFD8CCC8),
-                    fontWeight = FontWeight.SemiBold
+                SawtMascotAnimated(
+                    modifier = Modifier.fillMaxSize().padding(3.dp),
+                    mood = MascotMood.IDLE,
+                    backgroundColor = if (appearance.drawVermilionMascotBg()) SawtBrand.Vermilion else Color.Transparent
                 )
             }
+        }
 
-            Column(
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                listOf(DockSlot.RIGHT_TOP, DockSlot.RIGHT_MID, DockSlot.RIGHT_BOTTOM).forEach { slot ->
-                    DockSlotPill(active = selected == slot) { onSelect(slot) }
+        Spacer(Modifier.height(14.dp))
+
+        // Bubble Size Selector (36 / 42 / 48 / 54 dp)
+        Text(
+            text = if (isAr) "حجم الفقاعة (${appearance.bubbleSizeDp}dp)" else "Bubble Size (${appearance.bubbleSizeDp}dp)",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OverlayAppearance.ALLOWED_BUBBLE_SIZES_DP.forEach { sz ->
+                val active = appearance.bubbleSizeDp == sz
+                LiquidGlassButton(
+                    onClick = { onUpdate(appearance.copy(bubbleSizeDp = sz)) },
+                    tintedVermilion = active,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text("${sz}dp", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Glass Style Selector
+        Text(
+            text = if (isAr) "نمط الزجاج" else "Glass Material",
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val styles = listOf(
+                GlassStyle.AUTO to (if (isAr) "تلقائي" else "Auto"),
+                GlassStyle.CLEAR_LIGHT to (if (isAr) "شفاف" else "Clear"),
+                GlassStyle.OBSIDIAN_DARK to (if (isAr) "داكن" else "Dark"),
+                GlassStyle.VERMILION_TINT to (if (isAr) "صَوت" else "Brand")
+            )
+            styles.forEach { (style, label) ->
+                val active = appearance.glassStyle == style
+                LiquidGlassButton(
+                    onClick = { onUpdate(appearance.copy(glassStyle = style)) },
+                    tintedVermilion = active,
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 7.dp)
+                ) {
+                    Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // Live Sliders: Blur, Opacity, Refraction, Idle Dim
+        OpticSliderRow(
+            label = if (isAr) "الضبابية (Blur)" else "Blur",
+            value = appearance.blurPercent,
+            range = 0f..100f,
+            onValueChange = { onUpdate(appearance.copy(blurPercent = it)) }
+        )
+        OpticSliderRow(
+            label = if (isAr) "الشفافية (Opacity)" else "Opacity",
+            value = appearance.opacityPercent,
+            range = 15f..95f,
+            onValueChange = { onUpdate(appearance.copy(opacityPercent = it)) }
+        )
+        OpticSliderRow(
+            label = if (isAr) "الانكسار الزجاجي (Refraction)" else "Glass Refraction",
+            value = appearance.refractionPercent,
+            range = 0f..100f,
+            onValueChange = { onUpdate(appearance.copy(refractionPercent = it)) }
+        )
+        OpticSliderRow(
+            label = if (isAr) "خفوت السكون (Idle Dim)" else "Idle Opacity",
+            value = appearance.idleDimPercent,
+            range = 30f..100f,
+            onValueChange = { onUpdate(appearance.copy(idleDimPercent = it)) }
+        )
+
+        Spacer(Modifier.height(6.dp))
+        SettingToggleRow(
+            label = if (isAr) "تصغير تلقائي في السكون وداخل خانات البحث" else "Auto-shrink on idle & inside search bars",
+            checked = appearance.autoShrinkEnabled,
+            onCheckedChange = { onUpdate(appearance.copy(autoShrinkEnabled = it, shrinkInSearchFields = it)) }
+        )
     }
 }
 
 @Composable
-private fun DockSlotPill(active: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .width(42.dp)
-            .height(28.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (active) SawtBrand.Vermilion else Color(0x28FFFFFF))
-            .border(1.dp, if (active) Color.White else Color(0x45FFFFFF), RoundedCornerShape(10.dp))
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        if (active) {
-            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(SawtBrand.White))
+private fun OpticSliderRow(
+    label: String,
+    value: Int,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Int) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, fontSize = 12.sp, color = Color(0xFFE5D7D2))
+            Text("$value%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
+        Slider(
+            value = value.toFloat().coerceIn(range.start, range.endInclusive),
+            onValueChange = { onValueChange(it.roundToInt()) },
+            valueRange = range,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = SawtBrand.Vermilion,
+                inactiveTrackColor = Color(0x38FFFFFF)
+            ),
+            modifier = Modifier.height(30.dp)
+        )
     }
 }
 
@@ -1160,17 +1363,17 @@ private fun ModelsAndSettingsScreen(
     cleanStyle: Boolean,
     soundCues: Boolean,
     haptics: Boolean,
-    autoShowOnInput: Boolean,
+    appearance: OverlayAppearance,
     dlState: DownloadUiState,
     refreshTick: Int,
+    onUpdateAppearance: (OverlayAppearance) -> Unit,
     onDownload: (String) -> Unit,
     onActivate: (String) -> Unit,
     onDeleteModel: (String) -> Unit,
     onLanguageChange: (String) -> Unit,
     onCleanStyleChange: (Boolean) -> Unit,
     onSoundCuesChange: (Boolean) -> Unit,
-    onHapticsChange: (Boolean) -> Unit,
-    onAutoShowChange: (Boolean) -> Unit
+    onHapticsChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     LazyColumn(
@@ -1266,7 +1469,7 @@ private fun ModelsAndSettingsScreen(
         item {
             GlassPanelCard {
                 Text(
-                    if (isAr) "تفضيلات الإملاء والصوت" else "Dictation & Audio Feedback",
+                    if (isAr) "تفضيلات الإملاء ووضع النوم" else "Dictation & Snooze Preferences",
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
                     color = SawtBrand.White
@@ -1285,10 +1488,30 @@ private fun ModelsAndSettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+                Text(
+                    if (isAr) "مدة وضع النوم عند سحب الفقاعة للأسفل" else "Sleep/Snooze Duration",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFE5D7D2)
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OverlayAppearance.ALLOWED_SNOOZE_MINUTES.forEach { mins ->
+                        val active = appearance.snoozeMinutes == mins
+                        LiquidGlassButton(
+                            onClick = { onUpdateAppearance(appearance.copy(snoozeMinutes = mins)) },
+                            tintedVermilion = active,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                        ) {
+                            Text(if (isAr) "${mins} د" else "${mins}m", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
                 SettingToggleRow(
                     label = if (isAr) "الظهور التلقائي عند فتح أي خانة بحث أو كتابة (مثل Wispr Flow)" else "Auto-appear only in text/search fields (Wispr Flow)",
-                    checked = autoShowOnInput,
-                    onCheckedChange = onAutoShowChange
+                    checked = appearance.showOnlyOnInput,
+                    onCheckedChange = { onUpdateAppearance(appearance.copy(showOnlyOnInput = it)) }
                 )
                 SettingToggleRow(
                     label = if (isAr) "أصوات التفاعل (عند البدء والإنهاء مثل Wispr)" else "Wispr-style interaction chimes",

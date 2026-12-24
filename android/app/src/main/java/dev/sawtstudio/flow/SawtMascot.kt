@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.provider.Settings
 import android.view.View
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.runtime.*
@@ -15,9 +16,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.Path as ComposePath
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.isActive
-import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -31,10 +32,12 @@ object SawtBrand {
     const val BORDER_DARK_INT = 0xFF2D2422.toInt()
     const val WHITE_INT = 0xFFFFFFFF.toInt()
     const val MUTED_INT = 0xFFA69B97.toInt()
+    const val ALABASTER_INT = 0xFFFAF8F7.toInt()
 
     val Vermilion = ComposeColor(0xFFFF421C)
     val VermilionSoft = ComposeColor(0x28FF421C)
     val Obsidian = ComposeColor(0xFF0E0B0A)
+    val Alabaster = ComposeColor(0xFFFAF8F7)
     val Surface = ComposeColor(0xFF181312)
     val SurfaceElevated = ComposeColor(0xFF221B19)
     val Border = ComposeColor(0xFF2E2523)
@@ -63,7 +66,7 @@ data class MascotPose(
 )
 
 fun computeMascotPose(timeSec: Float, mood: MascotMood, voiceAmp: Float): MascotPose {
-    // Periodic natural blink every ~3.4s (lasts 0.16s)
+    // Periodic natural blink every ~3.45s (lasts 0.16s)
     val blinkCycle = timeSec % 3.45f
     val blinkClose = when {
         blinkCycle in 3.18f..3.25f -> (blinkCycle - 3.18f) / 0.07f
@@ -93,7 +96,6 @@ fun computeMascotPose(timeSec: Float, mood: MascotMood, voiceAmp: Float): Mascot
 
         MascotMood.LISTENING -> {
             val a = voiceAmp.coerceIn(0.12f, 1f)
-            // Dramatic expressive peaks straight from the Gemini mascot video!
             val pL = 0.40f - a * 0.22f * (0.65f + 0.35f * sin(timeSec * 9.5f))
             val pC = 0.28f - a * 0.23f * (0.72f + 0.28f * sin(timeSec * 11.2f + 0.9f))
             val pR = 0.39f - a * 0.21f * (0.65f + 0.35f * sin(timeSec * 8.8f + 2.1f))
@@ -112,7 +114,6 @@ fun computeMascotPose(timeSec: Float, mood: MascotMood, voiceAmp: Float): Mascot
         }
 
         MascotMood.THINKING -> {
-            // Travelling left -> center -> right wave + narrow scanning eyes (Row 2 Col 2 of Gemini video)
             val waveL = sin(timeSec * 5.2f)
             val waveC = sin(timeSec * 5.2f - 1.15f)
             val waveR = sin(timeSec * 5.2f - 2.3f)
@@ -151,23 +152,86 @@ fun computeMascotPose(timeSec: Float, mood: MascotMood, voiceAmp: Float): Mascot
 private fun absFloat(v: Float): Float = if (v < 0f) -v else v
 
 /**
- * Native Android View (60fps) for FloatingPillService — renders the live animated Sawt Mascot
- * over solid Vermilion (#FF421C) or transparent backdrop.
+ * Native Android View (60fps when visible, zero tick when hidden or reduced-motion) for FloatingPillService.
+ * Renders the live animated Sawt Mascot over solid Vermilion (#FF421C) or translucent Liquid Glass
+ * with an optional crisp contrast halo so the white silhouette stays legible over light apps.
  */
 class SawtMascotNativeView(
     context: Context,
-    private val drawVermilionBg: Boolean = true,
-    private val cornerRadiusPx: Float = 0f
+    drawVermilionBg: Boolean = true,
+    cornerRadiusPx: Float = 0f
 ) : View(context) {
 
-    @Volatile var mood: MascotMood = MascotMood.IDLE
+    var drawVermilionBg: Boolean = drawVermilionBg
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    var cornerRadiusPx: Float = cornerRadiusPx
+        set(value) {
+            if (field != value) {
+                field = value
+                invalidate()
+            }
+        }
+
+    /** Optional subtle halo stroke behind the white silhouette when drawVermilionBg == false on light glass. */
+    var outlineColor: Int = Color.TRANSPARENT
+        set(value) {
+            if (field != value) {
+                field = value
+                outlinePaint.color = value
+                invalidate()
+            }
+        }
+
+    var outlineWidthPx: Float = 0f
+        set(value) {
+            if (field != value) {
+                field = value
+                outlinePaint.strokeWidth = value
+                invalidate()
+            }
+        }
+
+    /** Optional horizontal inset fraction (e.g. 0.11f) so the 3-peak wave breathes inside glass bevels. */
+    var horizontalInsetFraction: Float = 0f
+        set(value) {
+            val clamped = value.coerceIn(0f, 0.25f)
+            if (field != clamped) {
+                field = clamped
+                invalidate()
+            }
+        }
+
+    var mood: MascotMood = MascotMood.IDLE
+        set(value) {
+            if (field != value) {
+                field = value
+                if (!animRunning) {
+                    postInvalidate()
+                }
+            }
+        }
     @Volatile private var targetAmp: Float = 0.18f
     private var smoothAmp: Float = 0.18f
     private var startNs: Long = System.nanoTime()
+    private var isAggregatedVisible: Boolean = false
+    private var animRunning: Boolean = false
+    private var reducedMotion: Boolean = false
 
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = SawtBrand.VERMILION_INT
         style = Paint.Style.FILL
+    }
+    private val outlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.TRANSPARENT
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
     }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -189,6 +253,7 @@ class SawtMascotNativeView(
 
     private val animTick = object : Runnable {
         override fun run() {
+            if (!animRunning) return
             smoothAmp += (targetAmp - smoothAmp) * 0.34f
             targetAmp = (targetAmp * 0.90f).coerceAtLeast(0.14f)
             invalidate()
@@ -196,95 +261,141 @@ class SawtMascotNativeView(
         }
     }
 
+    private fun queryReducedMotionEnabled(): Boolean = try {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    } catch (_: Throwable) {
+        false
+    }
+
+    private fun refreshReducedMotion() {
+        reducedMotion = queryReducedMotionEnabled()
+    }
+
+    private fun updateAnimLoopState() {
+        val shouldAnimate = isAttachedToWindow && isAggregatedVisible && !reducedMotion
+        if (shouldAnimate && !animRunning) {
+            animRunning = true
+            startNs = System.nanoTime()
+            postOnAnimation(animTick)
+        } else if (!shouldAnimate && animRunning) {
+            animRunning = false
+            removeCallbacks(animTick)
+        }
+        if (isAttachedToWindow && isAggregatedVisible && reducedMotion) {
+            invalidate()
+        }
+    }
+
     fun pushVoiceAmplitude(amp: Float) {
         targetAmp = amp.coerceIn(0.14f, 1.0f)
+        if (reducedMotion || !animRunning) postInvalidate()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        startNs = System.nanoTime()
-        postOnAnimation(animTick)
+        isAggregatedVisible = visibility == VISIBLE
+        refreshReducedMotion()
+        updateAnimLoopState()
+    }
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        isAggregatedVisible = isVisible
+        refreshReducedMotion()
+        updateAnimLoopState()
     }
 
     override fun onDetachedFromWindow() {
+        animRunning = false
         removeCallbacks(animTick)
         super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val w = width.toFloat()
-        val h = height.toFloat()
-        if (w <= 0f || h <= 0f) return
+        val fullW = width.toFloat()
+        val fullH = height.toFloat()
+        if (fullW <= 0f || fullH <= 0f) return
 
-        val t = (System.nanoTime() - startNs) / 1_000_000_000f
-        val pose = computeMascotPose(t, mood, smoothAmp)
+        val t = if (reducedMotion) 0f else (System.nanoTime() - startNs) / 1_000_000_000f
+        val pose = computeMascotPose(t, mood, if (reducedMotion) targetAmp else smoothAmp)
 
         canvas.save()
         if (cornerRadiusPx > 0f) {
-            rect.set(0f, 0f, w, h)
+            rect.set(0f, 0f, fullW, fullH)
             clipPath.reset()
             clipPath.addRoundRect(rect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
             canvas.clipPath(clipPath)
         }
 
         if (drawVermilionBg) {
-            canvas.drawRect(0f, 0f, w, h, bgPaint)
+            canvas.drawRect(0f, 0f, fullW, fullH, bgPaint)
         }
+
+        val insetX = fullW * horizontalInsetFraction
+        val x0 = insetX
+        val w = (fullW - 2f * insetX).coerceAtLeast(1f)
+        val h = fullH
 
         // Exact smooth 3-peak soundwave mascot silhouette matching sawt_mascot_logo.jpg
         bodyPath.reset()
-        bodyPath.moveTo(0f, h)
-        bodyPath.lineTo(0f, h * 0.78f)
+        bodyPath.moveTo(x0, h)
+        bodyPath.lineTo(x0, h * 0.78f)
         // Left shoulder -> Left peak (0.185, leftPeakY)
         bodyPath.cubicTo(
-            w * 0.03f, h * (pose.leftPeakY + 0.12f),
-            w * 0.11f, h * pose.leftPeakY,
-            w * 0.185f, h * pose.leftPeakY
+            x0 + w * 0.03f, h * (pose.leftPeakY + 0.12f),
+            x0 + w * 0.11f, h * pose.leftPeakY,
+            x0 + w * 0.185f, h * pose.leftPeakY
         )
         // Left peak -> Left valley (0.305, leftValleyY)
         bodyPath.cubicTo(
-            w * 0.245f, h * pose.leftPeakY,
-            w * 0.255f, h * pose.leftValleyY,
-            w * 0.305f, h * pose.leftValleyY
+            x0 + w * 0.245f, h * pose.leftPeakY,
+            x0 + w * 0.255f, h * pose.leftValleyY,
+            x0 + w * 0.305f, h * pose.leftValleyY
         )
         // Left valley -> Center peak (0.50, centerPeakY)
         bodyPath.cubicTo(
-            w * 0.365f, h * pose.leftValleyY,
-            w * 0.405f, h * pose.centerPeakY,
-            w * 0.50f, h * pose.centerPeakY
+            x0 + w * 0.365f, h * pose.leftValleyY,
+            x0 + w * 0.405f, h * pose.centerPeakY,
+            x0 + w * 0.50f, h * pose.centerPeakY
         )
         // Center peak -> Right valley (0.695, rightValleyY)
         bodyPath.cubicTo(
-            w * 0.595f, h * pose.centerPeakY,
-            w * 0.635f, h * pose.rightValleyY,
-            w * 0.695f, h * pose.rightValleyY
+            x0 + w * 0.595f, h * pose.centerPeakY,
+            x0 + w * 0.635f, h * pose.rightValleyY,
+            x0 + w * 0.695f, h * pose.rightValleyY
         )
         // Right valley -> Right peak (0.815, rightPeakY)
         bodyPath.cubicTo(
-            w * 0.745f, h * pose.rightValleyY,
-            w * 0.755f, h * pose.rightPeakY,
-            w * 0.815f, h * pose.rightPeakY
+            x0 + w * 0.745f, h * pose.rightValleyY,
+            x0 + w * 0.755f, h * pose.rightPeakY,
+            x0 + w * 0.815f, h * pose.rightPeakY
         )
         // Right peak -> Right shoulder -> Bottom edge
         bodyPath.cubicTo(
-            w * 0.89f, h * pose.rightPeakY,
-            w * 0.97f, h * (pose.rightPeakY + 0.12f),
-            w, h * 0.78f
+            x0 + w * 0.89f, h * pose.rightPeakY,
+            x0 + w * 0.97f, h * (pose.rightPeakY + 0.12f),
+            x0 + w, h * 0.78f
         )
-        bodyPath.lineTo(w, h)
+        bodyPath.lineTo(x0 + w, h)
         bodyPath.close()
+
+        if (!drawVermilionBg && outlineWidthPx > 0f && Color.alpha(outlineColor) > 0) {
+            outlinePaint.color = outlineColor
+            outlinePaint.strokeWidth = outlineWidthPx
+            canvas.drawPath(bodyPath, outlinePaint)
+        }
         canvas.drawPath(bodyPath, bodyPaint)
 
-        // Two iconic vermilion oval eyes
+        // Two iconic Electric Vermilion (#FF421C) vertical oval eyes
         val eyeCy = h * (0.775f + pose.eyeOffsetY)
         val eyeRx = w * 0.062f * pose.eyeScaleX
         val eyeRy = (h * 0.122f * pose.eyeScaleY).coerceAtLeast(h * 0.013f)
-        val leftCx = w * (0.405f + pose.eyeOffsetX)
-        val rightCx = w * (0.595f + pose.eyeOffsetX)
+        val leftCx = x0 + w * (0.405f + pose.eyeOffsetX)
+        val rightCx = x0 + w * (0.595f + pose.eyeOffsetX)
 
         if (pose.happySquint) {
-            happyEyePaint.strokeWidth = (w * 0.055f).coerceAtLeast(4f)
+            happyEyePaint.strokeWidth = (w * 0.055f).coerceAtLeast(2.4f)
             val arcW = w * 0.12f
             val arcH = h * 0.10f
             eyeRect.set(leftCx - arcW / 2f, eyeCy - arcH / 2f, leftCx + arcW / 2f, eyeCy + arcH / 2f)
@@ -303,14 +414,18 @@ class SawtMascotNativeView(
 }
 
 /**
- * Jetpack Compose 60fps Animated Sawt Mascot for MainActivity Hero & Brand Marks.
+ * Jetpack Compose 60fps Animated Sawt Mascot for MainActivity Hero, Brand Marks & Live Appearance Preview.
+ * Preserves exact 4-param backward-compatible signature for untouched callers.
  */
 @Composable
 fun SawtMascotAnimated(
     modifier: Modifier = Modifier,
     mood: MascotMood = MascotMood.IDLE,
     voiceAmp: Float = 0.25f,
-    backgroundColor: ComposeColor = SawtBrand.Vermilion
+    backgroundColor: ComposeColor = SawtBrand.Vermilion,
+    drawBackground: Boolean = true,
+    outlineColor: ComposeColor = ComposeColor.Transparent,
+    outlineWidthPx: Float = 0f
 ) {
     var timeSec by remember { mutableFloatStateOf(0f) }
 
@@ -330,7 +445,9 @@ fun SawtMascotAnimated(
         val h = size.height
         if (w <= 0f || h <= 0f) return@ComposeCanvas
 
-        drawRect(color = backgroundColor)
+        if (drawBackground) {
+            drawRect(color = backgroundColor)
+        }
 
         val path = ComposePath().apply {
             moveTo(0f, h)
@@ -367,6 +484,14 @@ fun SawtMascotAnimated(
             )
             lineTo(w, h)
             close()
+        }
+
+        if (!drawBackground && outlineWidthPx > 0f && outlineColor.alpha > 0f) {
+            drawPath(
+                path = path,
+                color = outlineColor,
+                style = Stroke(width = outlineWidthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
         }
         drawPath(path = path, color = ComposeColor.White)
 

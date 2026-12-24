@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -19,12 +20,15 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Hardened Wispr-Flow-style Accessibility Engine for Android 8–15:
  * 1. Detects immediately when the user taps ANY text field or search bar (WhatsApp, TikTok,
- *    Chrome, X, Telegram, Notes) or opens the keyboard, emitting `isInputSessionActive` and
- *    exact `keyboardTopPx`.
- * 2. Caches the focused editable node so tapping the floating Liquid Glass bubble never loses focus.
- * 3. Inserts dictated text directly via ACTION_SET_TEXT with Clipboard+ACTION_PASTE fallback
+ *    Chrome, X, Telegram, Notes) or opens the keyboard, emitting `isInputSessionActive`,
+ *    `keyboardTopPx`, `isSensitiveContext`, `isInRestrictedBankingApp`, and `isSearchFieldFocused`.
+ * 2. Protects privacy by auto-hiding and clearing cached nodes in password/OTP/PIN/numeric/phone
+ *    fields and Saudi/Gulf/global banking & password-manager apps (even while IME is visible!).
+ * 3. Respects 15-minute Sleep/Snooze state before auto-starting FloatingPillService.
+ * 4. Caches the focused editable node so tapping the floating Liquid Glass bubble never loses focus.
+ * 5. Inserts dictated text directly via ACTION_SET_TEXT with Clipboard+ACTION_PASTE fallback
  *    (restoring previous clipboard) and 1-tap Undo.
- * 4. Every window/node call is Throwable-guarded so stale WhatsApp/TikTok views can NEVER crash the app.
+ * 6. Every window/node call is Throwable-guarded so stale WhatsApp/TikTok views can NEVER crash the app.
  */
 class SawtAccessibilityService : AccessibilityService() {
 
@@ -44,6 +48,15 @@ class SawtAccessibilityService : AccessibilityService() {
 
         private val _keyboardTopPx = MutableStateFlow(0)
         val keyboardTopPx: StateFlow<Int> = _keyboardTopPx
+
+        private val _isSensitiveContext = MutableStateFlow(false)
+        val isSensitiveContext: StateFlow<Boolean> = _isSensitiveContext
+
+        private val _isInRestrictedBankingApp = MutableStateFlow(false)
+        val isInRestrictedBankingApp: StateFlow<Boolean> = _isInRestrictedBankingApp
+
+        private val _isSearchFieldFocused = MutableStateFlow(false)
+        val isSearchFieldFocused: StateFlow<Boolean> = _isSearchFieldFocused
 
         fun isEnabled(context: Context? = null): Boolean {
             if (instance != null) return true
@@ -106,6 +119,9 @@ class SawtAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         CrashGuard.install(this)
+        try {
+            DictationVault.init(this)
+        } catch (_: Throwable) {}
         instance = this
         _serviceConnected.value = true
         inspectInputAndKeyboardStateSafe()
@@ -123,7 +139,12 @@ class SawtAccessibilityService : AccessibilityService() {
                 AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
                 AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
                     val src = try { event.source } catch (_: Throwable) { null }
-                    if (src != null && isValidTarget(src)) {
+                    if (AccessibilityFieldClassifier.isRestrictedBankingPackage(pkg) ||
+                        (src != null && isSensitiveNodeSafe(src))
+                    ) {
+                        cachedEditableNode = null
+                        cachedTimestampMs = 0L
+                    } else if (src != null && isValidTarget(src)) {
                         cachedEditableNode = src
                         cachedTimestampMs = System.currentTimeMillis()
                     }
@@ -132,6 +153,10 @@ class SawtAccessibilityService : AccessibilityService() {
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
                 AccessibilityEvent.TYPE_WINDOWS_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                    if (AccessibilityFieldClassifier.isRestrictedBankingPackage(pkg)) {
+                        cachedEditableNode = null
+                        cachedTimestampMs = 0L
+                    }
                     scheduleInspect()
                 }
             }
@@ -172,22 +197,54 @@ class SawtAccessibilityService : AccessibilityService() {
             } catch (_: Throwable) {}
         }
 
-        val liveEditable = findLiveFocusedEditable()
-        if (liveEditable != null) {
+        // Inspect raw focused node BEFORE sensitive filtering so password/OTP/numeric fields
+        // cannot leak visibility when the soft keyboard (IME) is open!
+        val rawFocused = findRawFocusedNode()
+        val focusedPkg = try { rawFocused?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
+        val effectivePkg = activeAppPkg.ifBlank { focusedPkg }
+        val inOwnApp = effectivePkg == packageName
+
+        val inBankingApp = !inOwnApp && (
+            AccessibilityFieldClassifier.isRestrictedBankingPackage(activeAppPkg) ||
+                AccessibilityFieldClassifier.isRestrictedBankingPackage(focusedPkg)
+            )
+        val isSensitiveNode = !inOwnApp && rawFocused != null && isSensitiveNodeSafe(rawFocused)
+        val sensitiveContext = inBankingApp || isSensitiveNode
+
+        val liveEditable = if (!inOwnApp && !sensitiveContext) {
+            if (rawFocused != null && isValidTarget(rawFocused)) {
+                rawFocused
+            } else {
+                findLiveFocusedEditable()
+            }
+        } else {
+            null
+        }
+
+        if (sensitiveContext) {
+            cachedEditableNode = null
+            cachedTimestampMs = 0L
+        } else if (liveEditable != null) {
             cachedEditableNode = liveEditable
             cachedTimestampMs = System.currentTimeMillis()
         }
 
-        val inOwnApp = activeAppPkg == packageName
-        val inputActive = !inOwnApp && (imeVisible || liveEditable != null)
+        val searchFocused = !inOwnApp && !sensitiveContext && liveEditable != null &&
+            isSearchNodeSafe(liveEditable, effectivePkg)
+        val inputActive = !inOwnApp && !sensitiveContext && (imeVisible || liveEditable != null)
 
+        _isInRestrictedBankingApp.value = inBankingApp
+        _isSensitiveContext.value = sensitiveContext
+        _isSearchFieldFocused.value = searchFocused
         _keyboardTopPx.value = if (imeVisible) imeTop else 0
         _isInputSessionActive.value = inputActive
 
-        // Gently start overlay in SPECIAL_USE mode (never MICROPHONE from background on Android 14/15!)
+        // Gently start overlay in SPECIAL_USE mode ONLY when not in sensitive context AND not snoozed
         val now = System.currentTimeMillis()
         if (
             inputActive &&
+            !sensitiveContext &&
+            !DictationVault.isSnoozed(this, now) &&
             !FloatingPillService.running.value &&
             Settings.canDrawOverlays(this) &&
             (now - lastAutoStartAttemptMs) > 10_000L
@@ -199,16 +256,93 @@ class SawtAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        clearServiceState()
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
+        clearServiceState()
         super.onDestroy()
+    }
+
+    private fun clearServiceState() {
         mainHandler.removeCallbacks(inspectRunnable)
+        cachedEditableNode = null
+        cachedTimestampMs = 0L
         if (instance === this) {
             instance = null
             _serviceConnected.value = false
             _isInputSessionActive.value = false
             _keyboardTopPx.value = 0
+            _isSensitiveContext.value = false
+            _isInRestrictedBankingApp.value = false
+            _isSearchFieldFocused.value = false
         }
-        cachedEditableNode = null
+    }
+
+    private fun findRawFocusedNode(): AccessibilityNodeInfo? {
+        try {
+            val direct = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (direct != null && direct.isVisibleToUser && direct.packageName?.toString() != packageName) {
+                return direct
+            }
+        } catch (_: Throwable) {}
+
+        val winList = try { windows } catch (_: Throwable) { emptyList() }
+        for (window in winList) {
+            try {
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val root = window.root ?: continue
+                if (root.packageName?.toString() == packageName) continue
+                val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (focused != null && focused.isVisibleToUser) return focused
+            } catch (_: Throwable) {}
+        }
+        return null
+    }
+
+    private fun isSensitiveNodeSafe(node: AccessibilityNodeInfo?): Boolean {
+        if (node == null) return false
+        return try {
+            val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null
+            AccessibilityFieldClassifier.isSensitiveField(
+                isPassword = node.isPassword,
+                inputType = node.inputType,
+                viewIdResourceName = node.viewIdResourceName,
+                hintText = hint,
+                contentDescription = node.contentDescription?.toString(),
+                className = node.className?.toString()
+            )
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isSearchNodeSafe(node: AccessibilityNodeInfo?, pkg: String): Boolean {
+        if (node == null) return false
+        return try {
+            val hint = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null
+            val imeLabel = if (Build.VERSION.SDK_INT >= 30) {
+                node.actionList
+                    ?.firstOrNull { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id }
+                    ?.label
+                    ?.toString()
+            } else {
+                null
+            }
+            AccessibilityFieldClassifier.isSearchField(
+                inputType = node.inputType,
+                viewIdResourceName = node.viewIdResourceName,
+                hintText = hint,
+                contentDescription = node.contentDescription?.toString(),
+                className = node.className?.toString(),
+                packageName = pkg.ifBlank { node.packageName?.toString() },
+                imeActionLabel = imeLabel
+            )
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun isValidTarget(node: AccessibilityNodeInfo?): Boolean {
@@ -217,6 +351,8 @@ class SawtAccessibilityService : AccessibilityService() {
             if (!node.isEditable || node.isPassword) return false
             val pkg = node.packageName?.toString() ?: ""
             if (pkg == packageName) return false
+            if (AccessibilityFieldClassifier.isRestrictedBankingPackage(pkg)) return false
+            if (isSensitiveNodeSafe(node)) return false
             node.isVisibleToUser
         } catch (_: Throwable) {
             false

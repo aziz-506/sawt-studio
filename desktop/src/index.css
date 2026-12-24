@@ -1,26 +1,36 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  color-scheme: light;
   --sawt-vermilion: #ff421c;
   --sawt-vermilion-hover: #e63612;
+  --sawt-bg: #faf8f7;
+  --sawt-surface: #ffffff;
+  --sawt-surface-2: #f3efed;
+  --sawt-border: rgba(14, 11, 10, 0.09);
+  --sawt-text: #14100e;
+  --sawt-muted: #6e635f;
+}
+
+:root.dark {
+  color-scheme: dark;
   --sawt-bg: #0e0b0a;
-  --sawt-surface: #171312;
+  --sawt-surface: #161210;
   --sawt-surface-2: #211b19;
-  --sawt-border: #2c2421;
+  --sawt-border: rgba(255, 255, 255, 0.1);
   --sawt-text: #ffffff;
   --sawt-muted: #a69c98;
 }
 
-* {
-  box-sizing: border-box;
-}
-
-html,
-body {
-  margin: 0;
-  padding: 0;
-  font-family: "IBM Plex Sans Arabic", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  overflow-x: clip;
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    font-family: "IBM Plex Sans Arabic", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    overflow-x: clip;
+  }
 }
 
 body.overlay-body {
@@ -30,4 +40,63 @@ body.overlay-body {
 
 .sawt-mono {
   font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+
+/* Vermilion GlassBadge override (unlayered normal rule beats Tailwind @layer utilities .bg-[#3291FF]
+   while yielding cleanly to unlayered [data-glass-host][data-glass-ready]{background:transparent!important}) */
+.sawt-glass-badge-vermilion[data-glass-host] {
+  background-color: #ff421c;
+  color: #ffffff;
+}
+
+/* True translucent glass canvas alpha in transparent Tauri overlay window */
+.sawt-overlay-glass-shell > canvas {
+  opacity: var(--sawt-pill-canvas-alpha, 1);
+  transition: opacity 150ms ease;
+}
+
+/* Keep RangeSlider rolling counter digits and L->R WebGL2 track consistent in Arabic RTL */
+[data-testid^="desktop-slider-"] [data-slot="field"] > div:first-child > span:last-child {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+[data-testid^="desktop-slider-"] [data-slot="field"] > :last-child {
+  direction: ltr;
+}
+
+@keyframes sawt-pulse-dot {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes sawt-shimmer-dot {
+  0%, 100% {
+    opacity: 0.35;
+    transform: translateY(0px) scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-2.5px) scale(1.18);
+  }
+}
+
+.sawt-dot-pulse {
+  animation: sawt-pulse-dot 2.2s ease-in-out infinite;
+}
+
+.sawt-dot-shimmer {
+  animation: sawt-shimmer-dot 1.05s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sawt-dot-pulse,
+  .sawt-dot-shimmer {
+    animation: none;
+  }
 }

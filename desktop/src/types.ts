@@ -1,3 +1,20 @@
+export interface DictionaryEntry {
+  id: string
+  spoken: string
+  replacement: string
+}
+
+export interface VoiceSnippet {
+  id: string
+  trigger: string
+  expansion: string
+}
+
+export type PillScale = 'compact' | 'normal' | 'large'
+export type PillStyle = 'auto' | 'clear' | 'obsidian' | 'vermilion'
+export type ThemeMode = 'light' | 'dark' | 'system'
+export type HubTab = 'home' | 'dictionary' | 'snippets' | 'style' | 'models' | 'appearance'
+
 export interface AppConfig {
   hotkey: string
   triggerMode: 'toggle' | 'hold'
@@ -9,7 +26,23 @@ export interface AppConfig {
   restoreClipboard: boolean
   saveAudioBackup: boolean
   uiLang: 'ar' | 'en'
-  theme: 'light' | 'dark'
+  theme: ThemeMode
+
+  // Contract B — Overlay Optics, Drag, Snooze, Privacy & Vocabulary
+  pillBlur: number
+  pillOpacity: number
+  pillRefraction: number
+  pillScale: PillScale
+  pillStyle: PillStyle
+  pillX: number | null
+  pillY: number | null
+  showFlowBarAlways: boolean
+  snoozeDurationMin: number
+  snoozeUntilMs: number
+  hideInScreenCapture: boolean
+  soundEnabled: boolean
+  dictionary: DictionaryEntry[]
+  snippets: VoiceSnippet[]
 }
 
 export interface ModelItem {
@@ -57,16 +90,26 @@ export interface AppSnapshot {
   history: DictationEntry[]
 }
 
+export type PillStatus = 'idle' | 'recording' | 'transcribing' | 'done' | 'error' | 'snoozed'
+
 export interface PillPayload {
-  status: 'idle' | 'recording' | 'transcribing' | 'done' | 'error'
+  status: PillStatus
   level: number
   elapsedSec: number
   text: string
   error: string | null
   entryId: string | null
   uiLang: 'ar' | 'en'
-  theme: 'light' | 'dark'
+  theme: ThemeMode
   hotkey: string
+  pillBlur: number
+  pillOpacity: number
+  pillRefraction: number
+  pillScale: PillScale
+  pillStyle: PillStyle
+  soundEnabled: boolean
+  showFlowBarAlways: boolean
+  snoozeUntilMs: number
 }
 
 export interface DownloadProgressPayload {

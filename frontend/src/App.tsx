@@ -1,27 +1,39 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
+  ArrowUpRight01Icon,
   CheckmarkCircle02Icon,
   Download01Icon,
+  LaptopIcon,
+  Moon02Icon,
   PauseIcon,
   PlayIcon,
+  Shield01Icon,
   SmartPhone01Icon,
   SparklesIcon,
-  LaptopIcon,
+  Sun02Icon,
+  ZapIcon,
 } from '@hugeicons/core-free-icons';
 import {
   GlassBadge,
   GlassButton,
   GlassButtonGroup,
   GlassButtonGroupItem,
-  GlassCard,
   GlassStyles,
   GlassSurfaceProvider,
   GlassTabs,
 } from '@/components/liquid-glass';
+import { GlassToaster } from '@/components/liquid-glass/glass-toast';
+import { FloatingPillPlayground } from '@/components/FloatingPillPlayground';
 import { SawtMascot, type MascotMood } from '@/components/SawtMascot';
 
-const SAMPLE_WORDS = [
+interface TimedWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
+const SAMPLE_WORDS: TimedWord[] = [
   { text: 'كان', start: 0.48, end: 0.69 },
   { text: 'في', start: 0.69, end: 0.92 },
   { text: 'الصالات', start: 0.92, end: 1.54 },
@@ -41,19 +53,45 @@ const SAMPLE_WORDS = [
   { text: 'أنواع', start: 7.24, end: 7.6 },
 ];
 
-const RELEASE_VERSION = 'v1.5.0';
+interface WordRun {
+  isLatin: boolean;
+  words: Array<TimedWord & { idx: number }>;
+}
+
+/**
+ * Groups consecutive Latin words ("United States Sports Academy") into a single LTR run
+ * so multi-word English phrases read Left-to-Right cleanly inside Arabic RTL layout.
+ */
+function groupBidiWordRuns(words: TimedWord[]): WordRun[] {
+  const runs: WordRun[] = [];
+  words.forEach((word, idx) => {
+    const isLatin = /^[A-Za-z0-9][A-Za-z0-9'-]*$/.test(word.text);
+    const prev = runs[runs.length - 1];
+    if (prev && prev.isLatin === isLatin) {
+      prev.words.push({ ...word, idx });
+    } else {
+      runs.push({ isLatin, words: [{ ...word, idx }] });
+    }
+  });
+  return runs;
+}
+
+const RELEASE_NUM = '1.6.0';
+const RELEASE_VERSION = `v${RELEASE_NUM}`;
 const GITHUB_REPO = 'https://github.com/aziz-506/sawt-studio';
 const GITHUB_RELEASES = `${GITHUB_REPO}/releases/latest`;
-const WIN_DOWNLOAD_URL = `${GITHUB_REPO}/releases/download/${RELEASE_VERSION}/Sawt-Flow_1.5.0_x64-setup.exe`;
-const ANDROID_DOWNLOAD_URL = `${GITHUB_REPO}/releases/download/${RELEASE_VERSION}/SawtFlow-android-arm64.apk`;
+const WIN_DOWNLOAD_URL = `${GITHUB_REPO}/releases/download/${RELEASE_VERSION}/Sawt-Flow_${RELEASE_NUM}_x64-setup.exe`;
+const ANDROID_DOWNLOAD_URL = `${GITHUB_REPO}/releases/latest/download/SawtFlow-android-arm64.apk`;
 const HF_NANO_URL = 'https://huggingface.co/aziz506/sawt-transcribe-2.0-nano';
 const HF_FULL_URL = 'https://huggingface.co/aziz506/sawt-transcribe-2.0';
-const FULL_DEMO_VIDEO_URL = 'https://huggingface.co/aziz506/sawt-transcribe-2.0-nano/resolve/main/assets/demo.mp4';
+const FULL_DEMO_VIDEO_URL =
+  'https://huggingface.co/aziz506/sawt-transcribe-2.0-nano/resolve/main/assets/demo.mp4';
 
 const MOOD_CYCLE: MascotMood[] = ['idle', 'listening', 'thinking', 'happy'];
 
 export default function App() {
   const [lang, setLang] = useState<'ar' | 'en'>('ar');
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const isAr = lang === 'ar';
 
   const [stageTab, setStageTab] = useState<'mascot' | 'video'>('mascot');
@@ -63,11 +101,15 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
 
+  const wordRuns = useMemo(() => groupBidiWordRuns(SAMPLE_WORDS), []);
+
   useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
-    document.documentElement.classList.add('dark');
-  }, [lang, isAr]);
+    const html = document.documentElement;
+    html.lang = lang;
+    html.dir = isAr ? 'rtl' : 'ltr';
+    html.classList.toggle('dark', theme === 'dark');
+    html.dataset.theme = theme;
+  }, [lang, isAr, theme]);
 
   const toggleSample = () => {
     const el = audioRef.current;
@@ -96,41 +138,92 @@ export default function App() {
   };
 
   return (
-    <GlassSurfaceProvider surface="liquid">
+    <GlassSurfaceProvider surface="hybrid">
       <GlassStyles />
-      <div className="relative min-h-screen overflow-x-clip bg-[#0E0B0A] text-white">
-        {/* Vibrant Vermilion + Coral Ambient Art Backdrop so clear Liquid Glass bends real color & light */}
+      <GlassToaster
+        side="top"
+        align="end"
+        gather={false}
+        title={isAr ? 'صَوت فلو' : 'Sawt Flow'}
+        labels={isAr ? { less: 'إظهار أقل', clear: 'مسح' } : undefined}
+      />
+
+      <div className="relative min-h-screen overflow-x-clip bg-[var(--sawt-bg)] text-[var(--sawt-text)] transition-colors duration-200">
+        {/* Ambient Vermilion Glow Stage */}
         <div
           aria-hidden="true"
           className="pointer-events-none fixed inset-0 z-0"
           style={{
             background:
-              'radial-gradient(62% 48% at 18% 12%, rgba(255,66,28,0.44) 0%, rgba(255,96,54,0.14) 48%, rgba(14,11,10,0) 76%), radial-gradient(54% 46% at 84% 26%, rgba(255,112,72,0.34) 0%, rgba(255,66,28,0.10) 46%, rgba(14,11,10,0) 74%), radial-gradient(60% 44% at 50% 94%, rgba(255,66,28,0.30) 0%, rgba(14,11,10,0) 70%)',
+              theme === 'dark'
+                ? 'radial-gradient(60% 42% at 18% 8%, rgba(255,66,28,0.30) 0%, rgba(255,96,54,0.08) 48%, rgba(14,11,10,0) 76%), radial-gradient(48% 42% at 86% 24%, rgba(255,112,72,0.20) 0%, rgba(255,66,28,0.06) 46%, rgba(14,11,10,0) 74%)'
+                : 'radial-gradient(56% 38% at 18% 8%, rgba(255,66,28,0.14) 0%, rgba(255,122,69,0.05) 50%, rgba(250,248,247,0) 76%), radial-gradient(48% 36% at 86% 22%, rgba(255,112,72,0.11) 0%, rgba(250,248,247,0) 72%)',
           }}
         />
 
         <div className="relative z-10">
-          {/* Top Bar */}
-          <header className="sticky top-0 z-30 border-b border-white/10 bg-[#0E0B0A]/65 backdrop-blur-xl">
+          {/* Top Bar — Plain Matte Editorial Header (uniform 40px controls, gap-2) */}
+          <header className="sticky top-0 z-30 border-b border-[var(--sawt-border)] bg-[var(--sawt-bg)]">
             <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
               <div className="flex items-center gap-3">
                 <SawtMascot mood={isPlaying ? 'listening' : 'idle'} size={38} rounded={12} />
                 <div className="flex items-center gap-2.5">
-                  <span className="text-base font-extrabold tracking-tight text-white">
+                  <span className="text-base font-extrabold tracking-tight text-[var(--sawt-text)]">
                     {isAr ? 'صَوت فلو' : 'Sawt Flow'}
                   </span>
-                  <GlassBadge>{RELEASE_VERSION}</GlassBadge>
+                  <GlassBadge
+                    className="bg-[#FF421C] [&.rounded-full]:bg-[#FF421C] text-white"
+                    dotColor="#FFFFFF"
+                  >
+                    v1.6
+                  </GlassBadge>
                 </div>
               </div>
+
+              <nav
+                aria-label={isAr ? 'التنقل الرئيسي' : 'Primary Navigation'}
+                className="hidden items-center gap-6 text-sm font-semibold text-[var(--sawt-muted)] md:flex"
+              >
+                <a href="#playground" className="transition-colors hover:text-[var(--sawt-text)]">
+                  {isAr ? 'مختبر الزجاج' : 'Glass Lab'}
+                </a>
+                <a href="#how-it-works" className="transition-colors hover:text-[var(--sawt-text)]">
+                  {isAr ? 'كيف يعمل' : 'How it works'}
+                </a>
+                <a href="#benchmark" className="transition-colors hover:text-[var(--sawt-text)]">
+                  {isAr ? 'دقة 10ms' : '10ms Proof'}
+                </a>
+              </nav>
 
               <div className="flex items-center gap-2">
                 <GlassButton
                   size="md"
-                  material="clear"
+                  material="tinted"
+                  data-testid="theme-toggle"
+                  aria-label={
+                    theme === 'dark'
+                      ? isAr
+                        ? 'التبديل للوضع الفاتح'
+                        : 'Switch to light theme'
+                      : isAr
+                        ? 'التبديل للوضع الداكن'
+                        : 'Switch to dark theme'
+                  }
+                  className="w-10 !px-0 bg-[#EAE4E1] text-[#161210] dark:bg-[#231D1B] dark:text-white"
+                  icon={<HugeiconsIcon icon={theme === 'dark' ? Sun02Icon : Moon02Icon} />}
+                  onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                />
+
+                <GlassButton
+                  size="md"
+                  material="tinted"
+                  data-testid="lang-toggle"
+                  className="bg-[#EAE4E1] text-[#161210] dark:bg-[#231D1B] dark:text-white"
                   onClick={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
                 >
                   {isAr ? 'EN' : 'عربي'}
                 </GlassButton>
+
                 <GlassButton
                   asChild
                   size="md"
@@ -144,31 +237,60 @@ export default function App() {
             </div>
           </header>
 
-          {/* Hero — Vivid Vermilion Canvas with True WebGL2 Liquid Glass Controls */}
-          <section className="mx-auto max-w-6xl px-5 pt-10 pb-14 sm:px-8 sm:pt-14">
+          {/* Hero — Vivid Vermilion-to-Obsidian Stage with Real WebGL2 Liquid Glass Controls */}
+          <section className="mx-auto max-w-6xl px-5 pt-9 pb-10 sm:px-8 sm:pt-12">
             <div
-              className="relative overflow-hidden rounded-[36px] border border-white/20 p-6 sm:p-10"
+              className="relative overflow-hidden rounded-[36px] border border-white/15 p-6 text-white sm:p-10"
               style={{
-                background:
-                  'linear-gradient(135deg, #FF421C 0%, #E03512 46%, #1D0F0C 100%)',
+                background: 'linear-gradient(135deg, #FF421C 0%, #D93010 44%, #1A0E0C 100%)',
               }}
             >
-              {/* Luminous geometric circles behind glass for rich refraction */}
+              {/* Luminous Pure-DOM Multi-Tone Radial Orbs + Inline SVG Curves for Clear Glass Refraction */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-20 -right-16 h-72 w-72 rounded-full opacity-55"
-                style={{ background: 'radial-gradient(circle, #FFB299 0%, #FF421C 58%, transparent 72%)' }}
+                className="pointer-events-none absolute -top-24 -right-16 h-80 w-80 rounded-full opacity-60"
+                style={{
+                  background: 'radial-gradient(circle, #FFC2AA 0%, #FF421C 56%, transparent 74%)',
+                }}
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -bottom-24 left-1/3 h-80 w-80 rounded-full opacity-45"
-                style={{ background: 'radial-gradient(circle, #FF7954 0%, #FF421C 45%, transparent 72%)' }}
+                className="pointer-events-none absolute -bottom-28 left-1/4 h-80 w-80 rounded-full opacity-50"
+                style={{
+                  background: 'radial-gradient(circle, #FF8E66 0%, #FF421C 44%, transparent 72%)',
+                }}
               />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-16 -left-12 h-72 w-72 rounded-full opacity-45"
+                style={{
+                  background: 'radial-gradient(circle, #F59E0B 0%, #D93010 48%, transparent 72%)',
+                }}
+              />
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full opacity-20"
+                viewBox="0 0 1120 520"
+                preserveAspectRatio="none"
+              >
+                <path
+                  d="M 0 380 Q 260 280 540 350 T 1120 300"
+                  fill="none"
+                  stroke="#FFFFFF"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M 0 430 Q 320 340 620 405 T 1120 360"
+                  fill="none"
+                  stroke="#FFD2C4"
+                  strokeWidth="1.5"
+                />
+              </svg>
 
               <div className="relative z-10 grid items-center gap-10 lg:grid-cols-[1.12fr_0.88fr]">
                 <div className="space-y-6">
                   <div className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/25 px-3.5 py-1.5 text-xs font-semibold text-white">
-                    <span className="h-2 w-2 rounded-full bg-white" />
+                    <span className="size-2 rounded-full bg-white" />
                     <span>
                       {isAr
                         ? 'بديل Wispr Flow الأوفلاين · Liquid Glass · سعودي + إنجليزي + 14 لغة'
@@ -198,7 +320,7 @@ export default function App() {
                       : 'Download Sawt Flow for Windows or Android. The offline Cohere Transcribe 2.0 model downloads inside the app once — press Ctrl+Win on PC or tap the Liquid Glass bubble above your phone keyboard.'}
                   </p>
 
-                  {/* Primary Liquid Glass Download Row (48px uniform row, gap-3 >= 8px) */}
+                  {/* Primary 48px Uniform Download Row (size="lg", gap-3 >= 8px) */}
                   <div id="download" className="flex flex-wrap items-center gap-3 pt-1">
                     <GlassButton
                       asChild
@@ -215,7 +337,7 @@ export default function App() {
                       asChild
                       size="lg"
                       material="tinted"
-                      className="bg-neutral-950/90 text-white"
+                      className="bg-[#161110] text-white"
                       icon={<HugeiconsIcon icon={SmartPhone01Icon} />}
                     >
                       <a href={ANDROID_DOWNLOAD_URL}>
@@ -225,9 +347,15 @@ export default function App() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4 text-xs text-white/85">
-                    <span>{isAr ? 'مجاني ومفتوح المصدر' : 'Free & Open Source'}</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <HugeiconsIcon icon={Shield01Icon} size={14} />
+                      {isAr ? 'مجاني ومفتوح المصدر' : 'Free & Open Source'}
+                    </span>
                     <span>•</span>
-                    <span>{isAr ? 'يعمل 100% بدون إنترنت' : '100% Offline Private'}</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <HugeiconsIcon icon={ZapIcon} size={14} />
+                      {isAr ? 'يعمل 100% بدون إنترنت' : '100% Offline Private'}
+                    </span>
                     <span>•</span>
                     <a
                       href={GITHUB_RELEASES}
@@ -235,30 +363,58 @@ export default function App() {
                       rel="noreferrer"
                       className="font-semibold text-white underline underline-offset-4 hover:text-white/80"
                     >
-                      {isAr ? 'نسخ macOS و Linux (.dmg / .AppImage)' : 'macOS & Linux (.dmg / .AppImage)'}
+                      {isAr
+                        ? 'نسخ macOS و Linux (.dmg / .AppImage)'
+                        : 'macOS & Linux (.dmg / .AppImage)'}
                     </a>
                   </div>
                 </div>
 
-                {/* Right: Live Refracting GlassCard Mascot & Video Stage */}
-                <GlassCard live className="w-full rounded-[30px] p-5 text-white">
-                  <div className="mb-4 flex items-center justify-between gap-3">
+                {/* Right: Plain Matte Obsidian Showcase Frame (ZERO GlassCard wrapper -> 0 glass-on-glass!) */}
+                <div className="w-full rounded-[30px] border border-white/16 bg-[#161110] p-5 text-white">
+                  {/* Uniform 40px (size="md") Control Row — GlassTabs md + GlassButton md */}
+                  <div className="mb-4 flex items-center justify-between gap-2">
                     <GlassTabs
+                      key={lang}
                       aria-label={isAr ? 'معاينة صَوت' : 'Sawt Preview'}
-                      size="sm"
+                      size="md"
                       value={stageTab}
                       onValueChange={(v) => setStageTab(v as 'mascot' | 'video')}
                       highlightClassName="bg-[#FF421C] text-white"
+                      className="bg-white/10"
                       options={[
-                        { value: 'mascot', label: isAr ? 'الشخصية الحية' : 'Live Mascot' },
-                        { value: 'video', label: isAr ? 'فيديو الإطلاق' : 'Launch Film' },
+                        {
+                          value: 'mascot',
+                          label: (
+                            <span
+                              className={
+                                stageTab === 'mascot' ? 'text-white' : 'text-white/75'
+                              }
+                            >
+                              {isAr ? 'الشخصية الحية' : 'Live Mascot'}
+                            </span>
+                          ),
+                        },
+                        {
+                          value: 'video',
+                          label: (
+                            <span
+                              className={
+                                stageTab === 'video' ? 'text-white' : 'text-white/75'
+                              }
+                            >
+                              {isAr ? 'فيديو الإطلاق' : 'Launch Film'}
+                            </span>
+                          ),
+                        },
                       ]}
                     />
 
                     {stageTab === 'mascot' && (
                       <GlassButton
-                        size="sm"
-                        material="clear"
+                        size="md"
+                        material="tinted"
+                        className="bg-[#28201E] text-white"
                         icon={<HugeiconsIcon icon={SparklesIcon} />}
                         onClick={cycleMood}
                       >
@@ -268,30 +424,57 @@ export default function App() {
                   </div>
 
                   {stageTab === 'mascot' ? (
-                    <div className="flex flex-col items-center justify-center rounded-[22px] bg-[#FF421C] px-6 py-9 shadow-inner">
+                    <div
+                      className="relative flex flex-col items-center justify-center overflow-hidden rounded-[22px] px-6 py-8"
+                      style={{
+                        background:
+                          'radial-gradient(circle at 30% 20%, #FF6B47 0%, #FF421C 52%, #B8240A 100%)',
+                      }}
+                    >
+                      {/* Subtle acoustic rings behind mascot so stage has genuine depth */}
+                      <svg
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full opacity-25"
+                        viewBox="0 0 360 320"
+                        preserveAspectRatio="xMidYMid slice"
+                      >
+                        <circle cx="180" cy="135" r="88" fill="none" stroke="#FFFFFF" strokeWidth="1.2" />
+                        <circle cx="180" cy="135" r="126" fill="none" stroke="#FFD6CC" strokeWidth="1" />
+                        <circle cx="180" cy="135" r="164" fill="none" stroke="#FFFFFF" strokeWidth="0.8" />
+                      </svg>
+
                       <button
                         type="button"
                         onClick={cycleMood}
                         aria-label="Animate Sawt Mascot"
-                        className="cursor-pointer transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
+                        className="relative z-10 cursor-pointer transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
                       >
                         <SawtMascot
                           mood={mood}
                           amplitude={mood === 'listening' ? 0.72 : 0.28}
-                          size={190}
+                          size={184}
                           rounded={44}
                           trackCursor
                         />
                       </button>
 
-                      <div className="mt-6">
-                        <GlassButtonGroup aria-label="Mascot Moods" size="sm" material="clear">
+                      <div className="relative z-10 mt-6">
+                        <GlassButtonGroup
+                          aria-label="Mascot Moods"
+                          size="md"
+                          material="tinted"
+                          className="bg-[#181211]/92 text-white"
+                        >
                           {(['idle', 'listening', 'thinking', 'happy'] as const).map((m) => (
                             <GlassButtonGroupItem
                               key={m}
                               onClick={() => setMood(m)}
                               aria-pressed={mood === m}
-                              className={mood === m ? 'font-extrabold text-white' : 'text-white/75'}
+                              className={
+                                mood === m
+                                  ? 'font-extrabold text-[#FF6B47]'
+                                  : 'text-white/80'
+                              }
                             >
                               {isAr
                                 ? m === 'idle'
@@ -308,79 +491,97 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <div className="overflow-hidden rounded-[22px] bg-black">
+                    <div className="overflow-hidden rounded-[22px] bg-[#FF421C]">
                       <video
-                        src={FULL_DEMO_VIDEO_URL}
-                        poster="./brand/favicon.png"
+                        src="./brand/mascot.mp4"
+                        poster="./brand/logo.png"
                         controls
                         playsInline
                         preload="metadata"
-                        className="aspect-video w-full object-cover"
+                        className="aspect-video w-full bg-[#FF421C] object-contain"
                       />
                     </div>
                   )}
 
-                  <div className="mt-3.5 flex items-center justify-between px-1 text-xs text-white/85">
+                  <div className="mt-3.5 flex items-center justify-between gap-2 px-1 text-xs text-white/80">
                     <span>
                       {stageTab === 'mascot'
                         ? isAr
                           ? 'حرّك الماوس — العيون تتابعك وتومض!'
                           : 'Move cursor — eyes track & blink!'
                         : isAr
-                          ? 'عرض إطلاق صَوت فلو بدقة HD'
-                          : 'Sawt Flow HD launch film'}
+                          ? 'عرض إطلاق صَوت فلو الرسمي'
+                          : 'Official Sawt Flow launch clip'}
                     </span>
                     <a
-                      href="./brand/mascot.mp4"
+                      href={stageTab === 'video' ? FULL_DEMO_VIDEO_URL : './brand/mascot.mp4'}
                       target="_blank"
                       rel="noreferrer"
-                      className="font-bold text-white underline underline-offset-4 hover:opacity-80"
+                      className="inline-flex items-center gap-1 font-bold text-white underline underline-offset-4 hover:opacity-80"
                     >
-                      {isAr ? 'مقطع الشخصية ↗' : 'Mascot clip ↗'}
+                      <span>
+                        {stageTab === 'video'
+                          ? isAr
+                            ? 'العرض الكامل HD'
+                            : 'Full HD demo'
+                          : isAr
+                            ? 'مقطع الشخصية'
+                            : 'Mascot clip'}
+                      </span>
+                      <HugeiconsIcon icon={ArrowUpRight01Icon} size={13} />
                     </a>
                   </div>
-                </GlassCard>
+                </div>
               </div>
             </div>
           </section>
 
-          {/* 3 Simple Steps */}
-          <section className="mx-auto max-w-6xl px-5 py-10 sm:px-8">
+          {/* Interactive Wispr-Flow Floating Pill & Real WebGL2 Liquid Glass Playground */}
+          <FloatingPillPlayground isAr={isAr} pageTheme={theme} />
+
+          {/* 3 Simple Steps — Plain Matte Editorial Cards */}
+          <section id="how-it-works" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-8 sm:px-8">
             <div className="grid gap-4 md:grid-cols-3">
               {[
                 {
                   num: '01',
                   titleAr: 'نزّل التطبيق لجهازك',
                   titleEn: 'Install Sawt Flow',
-                  descAr: 'ملف تثبيت واحد للويندوز أو APK للأندرويد — بدون بايثون وبدون أي إعدادات معقدة.',
-                  descEn: 'One Windows installer or Android APK — zero Python, zero terminal setup.',
+                  descAr:
+                    'ملف تثبيت واحد للويندوز أو APK للأندرويد — بدون بايثون وبدون أي إعدادات معقدة.',
+                  descEn:
+                    'One Windows installer or Android APK — zero Python, zero terminal setup.',
                 },
                 {
                   num: '02',
                   titleAr: 'حمّل النموذج بضغطة داخل التطبيق',
                   titleEn: '1-Click Offline Model',
-                  descAr: 'ينزل Cohere Transcribe 2.0 Nano (335 MB) مرة واحدة ويعمل أوفلاين 100% بسرعة 6.5x.',
-                  descEn: 'Download Nano (335 MB) once inside the app — runs 100% offline at 6.5x real-time.',
+                  descAr:
+                    'ينزل Cohere Transcribe 2.0 Nano (335 MB) مرة واحدة ويعمل أوفلاين 100% بسرعة 6.5x.',
+                  descEn:
+                    'Download Nano (335 MB) once inside the app — runs 100% offline at 6.5x real-time.',
                 },
                 {
                   num: '03',
                   titleAr: 'اضغط وتكلّم… ويكتب فوراً',
                   titleEn: 'Speak & Insert Anywhere',
-                  descAr: 'تظهر فقاعة Liquid Glass تلقائياً فوق الكيبورد، تدرج النص مباشرة مع Undo أو بطاقة نسخ فورية.',
-                  descEn: 'Liquid Glass bubble pops up above your keyboard — inserts directly with Undo or auto-copy.',
+                  descAr:
+                    'تظهر فقاعة Liquid Glass المضغوطة فوق الكيبورد، تدرج النص مباشرة مع Undo أو نوم 15 دقيقة بسحبة واحدة.',
+                  descEn:
+                    'Compact Liquid Glass bubble floats above your keyboard — inserts directly with Undo or a 1-drag 15-min snooze.',
                 },
               ].map((step) => (
                 <div
                   key={step.num}
-                  className="rounded-3xl border border-white/10 bg-[#171211]/85 p-6 backdrop-blur-md"
+                  className="rounded-3xl border border-[var(--sawt-border)] bg-[var(--sawt-surface)] p-6"
                 >
-                  <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FF421C] font-mono text-xs font-extrabold text-white">
+                  <div className="mb-3 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-[#FF421C] font-mono-code text-xs font-extrabold text-white">
                     {step.num}
                   </div>
-                  <h2 className="text-lg font-extrabold text-white">
+                  <h2 className="text-lg font-extrabold text-[var(--sawt-text)]">
                     {isAr ? step.titleAr : step.titleEn}
                   </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-[#C2B6B1]">
+                  <p className="mt-2 text-sm leading-relaxed text-[var(--sawt-muted)]">
                     {isAr ? step.descAr : step.descEn}
                   </p>
                 </div>
@@ -388,17 +589,23 @@ export default function App() {
             </div>
           </section>
 
-          {/* Compact 10ms Saudi + English Proof Strip */}
-          <section className="mx-auto max-w-6xl px-5 py-8 sm:px-8">
-            <div className="rounded-[30px] border border-white/12 bg-[#171211]/85 p-6 sm:p-7 backdrop-blur-md">
+          {/* Compact 10ms Saudi + English Alignment Proof Strip (Plain Matte Card, Bidi-Safe Runs) */}
+          <section id="benchmark" className="mx-auto max-w-6xl scroll-mt-20 px-5 py-8 sm:px-8">
+            <div className="rounded-[30px] border border-[var(--sawt-border)] bg-[var(--sawt-surface)] p-6 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <div className="flex items-center gap-2 text-xs font-bold text-[#FF7B61]">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#FF421C]">
                     <HugeiconsIcon icon={CheckmarkCircle02Icon} size={15} />
-                    <span>{isAr ? 'اختبار حي لدقة اللهجة السعودية + الإنجليزية' : 'Live Saudi Arabic + English Benchmark'}</span>
+                    <span>
+                      {isAr
+                        ? 'اختبار حي لدقة اللهجة السعودية + الإنجليزية'
+                        : 'Live Saudi Arabic + English Benchmark'}
+                    </span>
                   </div>
-                  <h3 className="mt-1 text-lg font-extrabold text-white">
-                    {isAr ? 'اضغط أي كلمة لتقفز لصوتها بدقة 10ms' : 'Click any word to jump with 10ms alignment'}
+                  <h3 className="mt-1 text-lg font-extrabold text-[var(--sawt-text)]">
+                    {isAr
+                      ? 'اضغط أي كلمة لتقفز لصوتها بدقة 10ms'
+                      : 'Click any word to jump with 10ms alignment'}
                   </h3>
                 </div>
 
@@ -409,7 +616,13 @@ export default function App() {
                   onClick={toggleSample}
                   icon={<HugeiconsIcon icon={isPlaying ? PauseIcon : PlayIcon} />}
                 >
-                  {isPlaying ? (isAr ? 'إيقاف' : 'Pause') : isAr ? 'اسمع العينة' : 'Play Sample'}
+                  {isPlaying
+                    ? isAr
+                      ? 'إيقاف'
+                      : 'Pause'
+                    : isAr
+                      ? 'اسمع العينة'
+                      : 'Play Sample'}
                 </GlassButton>
               </div>
 
@@ -420,45 +633,91 @@ export default function App() {
                 onEnded={() => setIsPlaying(false)}
               />
 
-              <div className="mt-5 flex flex-wrap gap-2 rounded-2xl border border-white/8 bg-[#0E0B0A]/90 p-4 leading-loose">
-                {SAMPLE_WORDS.map((w, idx) => {
-                  const active = currentTime >= w.start && currentTime <= w.end + 0.14;
-                  const isEn = /^[A-Za-z]+$/.test(w.text);
-                  return (
-                    <button
-                      key={`${w.text}-${idx}`}
-                      type="button"
-                      dir={isEn ? 'ltr' : 'rtl'}
-                      onClick={() => seekWord(w.start)}
-                      className={`cursor-pointer rounded-xl px-2.5 py-1 text-base font-semibold transition-all ${
-                        active
-                          ? 'bg-[#FF421C] text-white shadow-[0_6px_20px_rgba(255,66,28,0.45)]'
-                          : 'text-[#EAE2DF] hover:bg-white/10'
-                      }`}
+              <div
+                dir="rtl"
+                className="mt-5 flex flex-wrap items-baseline gap-2 rounded-2xl border border-[var(--sawt-border)] bg-[var(--sawt-bg)] p-4 leading-loose"
+              >
+                {wordRuns.map((run, runIdx) =>
+                  run.isLatin ? (
+                    <span
+                      key={`latin-${runIdx}`}
+                      dir="ltr"
+                      className="inline-flex flex-wrap items-baseline gap-1.5"
                     >
-                      {w.text}
-                    </button>
-                  );
-                })}
+                      {run.words.map((w) => {
+                        const active = currentTime >= w.start && currentTime <= w.end + 0.14;
+                        return (
+                          <button
+                            key={`${w.text}-${w.idx}`}
+                            type="button"
+                            onClick={() => seekWord(w.start)}
+                            className={`font-en cursor-pointer rounded-xl px-2.5 py-1 text-base font-semibold transition-all ${
+                              active
+                                ? 'bg-[#FF421C] text-white shadow-[0_6px_20px_rgba(255,66,28,0.45)]'
+                                : 'text-[var(--sawt-text)] hover:bg-[#FF421C]/12'
+                            }`}
+                          >
+                            {w.text}
+                          </button>
+                        );
+                      })}
+                    </span>
+                  ) : (
+                    run.words.map((w) => {
+                      const active = currentTime >= w.start && currentTime <= w.end + 0.14;
+                      return (
+                        <button
+                          key={`${w.text}-${w.idx}`}
+                          type="button"
+                          onClick={() => seekWord(w.start)}
+                          className={`cursor-pointer rounded-xl px-2.5 py-1 text-base font-semibold transition-all ${
+                            active
+                              ? 'bg-[#FF421C] text-white shadow-[0_6px_20px_rgba(255,66,28,0.45)]'
+                              : 'text-[var(--sawt-text)] hover:bg-[#FF421C]/12'
+                          }`}
+                        >
+                          {w.text}
+                        </button>
+                      );
+                    })
+                  ),
+                )}
               </div>
             </div>
           </section>
 
           {/* Footer */}
-          <footer className="mx-auto mt-8 max-w-6xl border-t border-white/10 px-5 py-8 text-xs text-[#A89D99] sm:px-8">
+          <footer className="mx-auto mt-6 max-w-6xl border-t border-[var(--sawt-border)] px-5 py-8 text-xs text-[var(--sawt-muted)] sm:px-8">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-2.5">
                 <SawtMascot mood="idle" size={26} rounded={7} />
-                <span className="font-bold text-white">Sawt Flow · صَوت فلو {RELEASE_VERSION}</span>
+                <span className="font-bold text-[var(--sawt-text)]">
+                  Sawt Flow · صَوت فلو {RELEASE_VERSION}
+                </span>
               </div>
               <div className="flex flex-wrap items-center gap-5">
-                <a href={HF_NANO_URL} target="_blank" rel="noreferrer" className="hover:text-white">
+                <a
+                  href={HF_NANO_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="transition-colors hover:text-[var(--sawt-text)]"
+                >
                   Nano 450M GGUF
                 </a>
-                <a href={HF_FULL_URL} target="_blank" rel="noreferrer" className="hover:text-white">
+                <a
+                  href={HF_FULL_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="transition-colors hover:text-[var(--sawt-text)]"
+                >
                   Transcribe 2.0 (2B)
                 </a>
-                <a href={GITHUB_REPO} target="_blank" rel="noreferrer" className="hover:text-white">
+                <a
+                  href={GITHUB_REPO}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="transition-colors hover:text-[var(--sawt-text)]"
+                >
                   GitHub
                 </a>
               </div>
