@@ -117,6 +117,24 @@ def index() -> HTMLResponse:
     return HTMLResponse(index_file.read_text(encoding="utf-8"))
 
 
+@app.get("/assets/{file_path:path}")
+def serve_web_asset(file_path: str) -> FileResponse:
+    target = (WEB_DIR / "assets" / file_path).resolve()
+    assets_root = (WEB_DIR / "assets").resolve()
+    if not str(target).startswith(str(assets_root)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Asset not found.")
+    return FileResponse(target)
+
+
+@app.get("/sample/{file_path:path}")
+def serve_sample_asset(file_path: str) -> FileResponse:
+    target = (WEB_DIR / "sample" / file_path).resolve()
+    sample_root = (WEB_DIR / "sample").resolve()
+    if not str(target).startswith(str(sample_root)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Sample not found.")
+    return FileResponse(target)
+
+
 @app.get("/api/system")
 def get_system_info() -> dict[str, Any]:
     return {

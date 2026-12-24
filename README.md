@@ -1,113 +1,97 @@
 <div align="center">
 
-# صَوت ستوديو — Sawt Studio
+# صَوت فلو — Sawt Flow & Sawt Studio
 
-**بديل Whisper المحلي لتحويل الصوت والفيديو إلى نص وترجمة SRT — بدعم اللهجة السعودية والخليجية والتبديل عربي–إنجليزي وتحديد اللغة تلقائياً**
+**بديل Wispr Flow و Whisper المحلي والمفتوح المصدر — للويندوز وماك ولينكس والأندرويد، بدعم اللهجة السعودية والخليجية والتبديل عربي–إنجليزي و14 لغة تلقائياً (Cohere Transcribe 2.0)**
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-c44d23.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Hugging Face Space](https://img.shields.io/badge/🤗_Live_Demo-Hugging_Face_Space-1d7a55.svg)](https://huggingface.co/spaces/aziz506/sawt-studio)
-[![Model Nano](https://img.shields.io/badge/🤗_Nano_(450M)-Mid--Range_PC-3b82f6.svg)](https://huggingface.co/aziz506/sawt-transcribe-2.0-nano)
-[![Model 2B](https://img.shields.io/badge/🤗_Full_(2B)-Powerful_PC-e06d3f.svg)](https://huggingface.co/aziz506/sawt-transcribe-2.0)
+[![GitHub Releases](https://img.shields.io/badge/Downloads-Windows_%7C_macOS_%7C_Android-16795a.svg)](https://github.com/aziz-506/sawt-studio/releases)
+[![Hugging Face Space](https://img.shields.io/badge/🤗_Interactive_Demo-Hugging_Face_Space-16795a.svg)](https://huggingface.co/spaces/aziz506/sawt-studio)
+[![Model Nano](https://img.shields.io/badge/🤗_Nano_(450M)-335MB_GGUF-3b82f6.svg)](https://huggingface.co/aziz506/sawt-transcribe-2.0-nano)
+[![Model 2B](https://img.shields.io/badge/🤗_Full_(2B)-1.40GB_GGUF-c44d23.svg)](https://huggingface.co/aziz506/sawt-transcribe-2.0)
 
 <br />
 
-![Sawt Studio Animated Demo](assets/demo.gif)
+![Sawt Flow Animated Demo](assets/demo.gif)
 
-*(يتوفر الفيديو أيضاً بجودة HD في [`assets/demo.mp4`](assets/demo.mp4))*
+*(شاهد الفيديو الكامل بالصوت وجودة HD 1080p في [`assets/demo.mp4`](assets/demo.mp4))*
 
 </div>
 
 ---
 
-## الميزات الرئيسية
+## ماذا يقدّم لك صَوت فلو (Sawt Flow)؟
 
-- **تحديد تلقائي لـ 14 لغة (`Auto`)**: العربية (الفصحى واللهجات السعودية والخليجية)، الإنجليزية، الفرنسية، الألمانية، الإسبانية، الإيطالية، البرتغالية، الهولندية، البولندية، اليونانية، الصينية، اليابانية، الكورية، والفيتنامية.
-- **ممتاز في التبديل عربي–إنجليزي (Code-Switching)**: يحافظ على الكلمات والعبارات الإنجليزية داخل الكلام السعودي بدون تعريب مشوّه.
-- **نسختان حسب قوة جهازك** (بصيغة PyTorch + ملفات **GGUF** المضغوطة لـ `llama.cpp` و `transcribe.cpp`).
-- **توقيت دقيق لكل كلمة (10ms)**: انقر على أي كلمة في الواجهة للانتقال إليها مباشرة في مشغّل الصوت، مع تصدير ترجمة **SRT / VTT / TXT / JSON**.
-- **الوضع الحرفي (Verbatim) والنظيف (Clean)** + **تسجيل مباشر من المايكروفون** + **خادم متوافق مع OpenAI Whisper API** (`/v1/audio/transcriptions`).
-- **يعمل محلياً 100%** على **Windows و macOS و Linux**.
+### 1. تطبيق الكمبيوتر (`desktop/` — مثل Wispr Flow على Windows و macOS و Linux)
+- **بدون Python نهائياً:** ثبّت التطبيق من [GitHub Releases](https://github.com/aziz-506/sawt-studio/releases) ← حمّل نموذج `Nano 450M (335 MB)` أو `Full 2B (1.40 GB)` من داخل التطبيق بضغطة زر ← جاهز فوراً!
+- **اختصار الزرّين العالمي (`Ctrl + Win` على ويندوز، قابل للتخصيص):**
+  - **وضع الضغطتين (الافتراضي):** اضغط `Ctrl + Win` يظهر **شريط Liquid Glass عائم** فوق أي تطبيق (واتساب، وورد، كروم، VS Code، Slack…) وتتكلم ← اضغط `Ctrl + Win` مرة ثانية ليدرج النص فوراً مكان المؤشر.
+  - **وضع الضغط المستمر (Hold-to-Talk):** متاح بضغطة زر من الإعدادات.
+- **شبكة الأمان والاستعادة (Undo & Recovery Vault):**
+  - كل إملاء وتسجيله الصوتي (`16kHz WAV`) يُحفظ محلياً **قبل اللصق** لحمايتك لو ضاع التركيز أو أخطأت.
+  - شريط استعادة فوري داخل الفقاعة (`تراجع Undo` · `نسخ` · `إعادة لصق`) + اختصار عالمي **`Ctrl + Shift + V`** لإعادة لصق آخر نص و **`Ctrl + Alt + Z`** للتراجع + إمكانية **إعادة تفريغ الصوت** من السجل.
+  - يحافظ تلقائياً على محتوى الحافظة (Clipboard) الأصلي لديك.
+- **واجهة Liquid Glass UI حقيقية (WebGL2):** مبنية بـ React 19 + Tailwind CSS v4 + Tauri v2 (Rust) + محرك `transcribe.cpp` الأصلي بسرعة **6.5x على CPU فقط**.
+
+### 2. تطبيق الأندرويد (`android/` — `.apk` أوفلاين بالكامل)
+- **المربع العائم فوق كل التطبيقات:** يظهر فوق واتساب وتويتر وتيليجرام والملاحظات — اضغط عليه تتكلم، اضغطه مرة ثانية ليدرج النص تلقائياً داخل خانة الكتابة!
+- **يعمل 100% أوفلاين على الجوال:** يحمّل نموذج `Nano 450M Q4_K_M (335 MB)` داخل التطبيق ويعمل محلياً عبر محرك `transcribe.cpp` المترجم أصلياً لـ `ARM64 (arm64-v8a)` بدون إنترنت.
+- **تراجع فوري (Undo) + نسخ + سجل استعادة:** يحفظ النص السابق في الحقل قبل الإدراج لتتمكن من التراجع بضغطة واحدة، مع سجل محلي كامل لإعادة النسخ أو المشاركة أو إعادة التفريغ.
+
+### 3. استوديو الملفات وسطر الأوامر (`sawt/` + `web/` — مثل Whisper CLI + API)
+- واجهة **Sawt Studio (Liquid Glass UI)** لرفع ملفات الصوت والفيديو الطويلة، النقر على أي كلمة بتوقيت **10ms**، وتصدير ترجمة **SRT / VTT / TXT / JSON**.
+- سطر أوامر **`sawt`** شبيه Whisper + خادم متوافق مع **OpenAI Whisper API** (`/v1/audio/transcriptions`).
 
 ---
 
-## النسختان المتوفرتان
+## النماذج المتوفرة (عامة على Hugging Face — Apache 2.0)
 
-| الفئة | النموذج | حجم PyTorch (HF) | حجم GGUF (Q4 / Q8) | الأنسب لـ |
+| الفئة | المستودع على Hugging Face | حجم GGUF (Q4 / Q8) | حجم PyTorch | الأنسب لـ |
 | --- | --- | :---: | :---: | --- |
-| **كمبيوتر متوسط** | [`aziz506/sawt-transcribe-2.0-nano`](https://huggingface.co/aziz506/sawt-transcribe-2.0-nano) (`450M`) | ~0.91 GB | ~335 MB / ~528 MB | CPU فقط، اللابتوبات، كروت 4–8 GB |
-| **كمبيوتر قوي** | [`aziz506/sawt-transcribe-2.0`](https://huggingface.co/aziz506/sawt-transcribe-2.0) (`2B`) | ~4.30 GB | ~1.40 GB / ~2.35 GB | كروت NVIDIA 8GB+ أو Mac بذاكرة 16GB+ |
+| **متوسط + أندرويد** | [`aziz506/sawt-transcribe-2.0-nano`](https://huggingface.co/aziz506/sawt-transcribe-2.0-nano) (`450M`) | **335 MB** / 528 MB | 0.91 GB | هواتف أندرويد، CPU فقط (**6.5x**)، لابتوبات |
+| **كمبيوتر قوي** | [`aziz506/sawt-transcribe-2.0`](https://huggingface.co/aziz506/sawt-transcribe-2.0) (`2B`) | **1.40 GB** / 2.35 GB | 4.30 GB | كروت شاشة 8GB+ أو Mac بذاكرة 16GB+ (**16–25x**) |
 
-*(مبني على أوزان [`CohereLabs/cohere-transcribe-2.0`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) و [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) بترخيص Apache 2.0).*
-
----
-
-## التشغيل السريع (بضغطة زر)
-
-1. تأكد من وجود **Python 3.11+** أو **[uv](https://docs.astral.sh/uv/)** (مستحسن).
-2. نزّل المستودع وشغّل ملف نظامك داخل `launchers/`:
-   - **Windows:** اضغط مرتين على `launchers\start_windows.bat`
-   - **macOS:** اضغط مرتين على `launchers/start_mac.command`
-   - **Linux:** شغّل `./launchers/start_linux.sh`
-3. سيفتح المتصفح تلقائياً على `http://127.0.0.1:7860`.
-
-*(لتسريع GPU على Windows بكرت NVIDIA بعد إنشاء `.venv`: شغّل `uv pip install --python .venv\Scripts\python.exe torch torchaudio --index-url https://download.pytorch.org/whl/cu126`.)*
+*(مبني على أوزان [`CohereLabs/cohere-transcribe-2.0`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) و [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) ومحرك [`handy-computer/transcribe.cpp`](https://github.com/handy-computer/transcribe.cpp) بترخيص Apache 2.0).*
 
 ---
 
-## الاستخدام من سطر الأوامر (مثل Whisper CLI)
+## التشغيل السريع
 
+### تطبيق الكمبيوتر (`Sawt Flow Desktop`)
+1. نزّل مثبّت نظامك من صفحة **[Releases](https://github.com/aziz-506/sawt-studio/releases)** (`Windows .exe` / `macOS .dmg` / `Linux .AppImage`).
+2. افتح التطبيق ← اضغط **«تحميل النموذج الآن»** (`Nano 335 MB`).
+3. اضغط **`Ctrl + Win`** في أي برنامج وتكلم!
+
+*(للبناء من المصدر: `cd desktop && npm install && npm run tauri build`)*
+
+### تطبيق الأندرويد (`Sawt Flow Android`)
+1. نزّل `SawtFlow-android-arm64.apk` من **[Releases](https://github.com/aziz-506/sawt-studio/releases)** وثبّته على هاتفك.
+2. امنح أذونات المايكروفون والظهور فوق التطبيقات والإدراج التلقائي، وحمّل نموذج `Nano (335 MB)`.
+3. فعّل **«تشغيل المربع العائم»** واستخدمه فوق أي تطبيق!
+
+### استوديو الملفات + Whisper CLI + OpenAI API
 ```bash
-# فحص الجهاز والنسخ المتاحة وروابط GGUF
-sawt --info
+# تشغيل الواجهة الرسومية بضغطة زر
+# Windows: launchers\start_windows.bat
+# macOS:   launchers/start_mac.command
+# Linux:   ./launchers/start_linux.sh
 
-# تفريغ ملف صوتي أو فيديو مع تحديد تلقائي للغة (يحفظ .txt و .srt)
+# سطر الأوامر (مثل Whisper)
 sawt podcast.mp3 --model auto --language auto --format txt,srt
 
-# اختيار نسخة الكمبيوترات القوية (2B) بالوضع النظيف (بدون حشو وتأتأة)
-sawt interview.mp4 --model full --language auto --mode clean --format txt,srt,vtt,json
-
-# فتح الواجهة الرسومية مباشرة
-sawt --ui
-```
-
----
-
-## التشغيل الخفيف عبر GGUF (`llama.cpp` أو `transcribe.cpp`)
-
-- **عبر `llama.cpp`** (يتصل مباشرة بخيار GGUF داخل واجهة Sawt Studio):
-  ```bash
-  # نسخة Nano للكمبيوترات المتوسطة
-  llama serve -hf ggml-org/cohere-transcribe-2.0-nano-GGUF --port 8080
-
-  # أو نسخة 2B للكمبيوترات القوية
-  llama serve -hf ggml-org/cohere-transcribe-2.0-GGUF --port 8080
-  ```
-- **ملفات GGUF بملف واحد (مع توقيت 10ms لـ `transcribe.cpp` / Handy):** مرفوعة أيضاً داخل مجلد `gguf/` في مستودعي النماذج على Hugging Face (`aziz506/sawt-transcribe-2.0-nano` و `aziz506/sawt-transcribe-2.0`).
-
----
-
-## OpenAI Whisper-Compatible API
-
-أثناء تشغيل **صَوت ستوديو**، يتوفر تلقائياً مسار متوافق مع Whisper API على `/v1/audio/transcriptions`:
-
-```bash
+# OpenAI Whisper-Compatible API
 curl -X POST http://127.0.0.1:7860/v1/audio/transcriptions \
-  -F "file=@samples/saudi_podcast_sample.wav" \
-  -F "model=nano" \
-  -F "language=auto" \
-  -F "response_format=srt"
+  -F "file=@samples/saudi_podcast_sample.wav" -F "model=nano" -F "response_format=srt"
 ```
 
 ---
 
-## نتائج الاختبار المرجعي (سعودي + تبديل إنجليزي — 270 مقطع)
+## نتائج الاختبار المرجعي (270 مقطع سعودي + تبديل إنجليزي)
 
-| الاختبار (WER — أقل = أفضل) | **Transcribe 2.0 (2B)** | **Transcribe 2.0 Nano (450M)** |
+| الاختبار | **Transcribe 2.0 (2B)** | **Transcribe 2.0 Nano (450M)** |
 | --- | :---: | :---: |
-| **SCC22 بودكاست سعودي + إنجليزي (`Auto`)** | **32.37%** | 34.50% |
-| **إنجليزي صافي (`Auto`)** | **3.21%** | 3.69% |
+| **SCC22 بودكاست سعودي + إنجليزي (`Auto`)** | **32.37% WER** | 34.50% WER |
+| **إنجليزي صافي (`Auto`)** | **3.21% WER** | 3.69% WER |
+| **السرعة عبر `transcribe.cpp` GGUF Q4 (CPU 4 أنوية)** | — | **6.48x real-time** (51.7 MB RAM) |
 | **السرعة على Tesla T4 GPU** | 16–25x | **42–72x** |
-| **السرعة على CPU (4 أنوية فقط)** | — | **3.7x** |
-| **توقيت الكلمات (10ms)** | ✅ مدعوم | ✅ مدعوم |
-
-التفاصيل الكاملة محفوظة في [`benchmark_results.json`](benchmark_results.json) وسكربت الاختبار [`benchmark.py`](benchmark.py).
+| **توقيت الكلمات (10ms) + SRT** | ✅ مدعوم | ✅ مدعوم |
