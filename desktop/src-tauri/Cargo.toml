@@ -1,6 +1,6 @@
 [package]
 name = "sawt-flow"
-version = "1.2.0"
+version = "1.4.0"
 description = "Sawt Flow — Local Wispr-Flow-style Arabic & multilingual voice dictation powered by Cohere Transcribe 2.0"
 authors = ["aziz-506"]
 edition = "2021"

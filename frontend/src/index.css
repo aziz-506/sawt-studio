@@ -1,115 +1,34 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
-
-@layer base {
-  :root {
-    --font-arabic: "IBM Plex Sans Arabic", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-latin: "Plus Jakarta Sans", "IBM Plex Sans Arabic", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
-
-    --surface-page: #f5f2eb;
-    --surface-panel: rgba(255, 253, 249, 0.88);
-    --surface-panel-solid: #fffdf9;
-    --surface-subtle: rgba(244, 239, 230, 0.78);
-    --border-hairline: rgba(32, 26, 20, 0.09);
-    --border-strong: rgba(32, 26, 20, 0.16);
-    --ink-primary: #1a1714;
-    --ink-secondary: #5c544b;
-    --ink-muted: #847a6e;
-    --accent-terracotta: #c44d23;
-    --accent-emerald: #16795a;
-  }
-
-  .dark {
-    --surface-page: #0c1013;
-    --surface-panel: rgba(20, 25, 30, 0.88);
-    --surface-panel-solid: #14191e;
-    --surface-subtle: rgba(28, 35, 42, 0.84);
-    --border-hairline: rgba(255, 255, 255, 0.09);
-    --border-strong: rgba(255, 255, 255, 0.18);
-    --ink-primary: #f4f1ea;
-    --ink-secondary: #a8a299;
-    --ink-muted: #78736b;
-    --accent-terracotta: #e1693e;
-    --accent-emerald: #2ea880;
-  }
-
-  html,
-  body,
-  #root {
-    min-height: 100%;
-    background-color: var(--surface-page);
-    color: var(--ink-primary);
-    font-family: var(--font-arabic);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-  }
-
-  html[lang="en"] {
-    font-family: var(--font-latin);
-  }
+:root {
+  --sawt-vermilion: #ff421c;
+  --sawt-vermilion-hover: #e63612;
+  --sawt-bg: #0e0b0a;
+  --sawt-surface: #171312;
+  --sawt-surface-2: #211b19;
+  --sawt-border: #2c2421;
+  --sawt-text: #ffffff;
+  --sawt-muted: #a69c98;
 }
 
-/* Real DOM radial gradients (no pseudo-elements or CSS filters) so WebGL2 Liquid Glass
-   accurately samples and refracts warm sandstone & oasis light through clear controls. */
-.sawt-canvas-bg {
-  background-color: var(--surface-page);
-  background-image:
-    radial-gradient(62% 52% at 14% 0%, rgba(226, 140, 96, 0.32) 0%, rgba(226, 140, 96, 0) 70%),
-    radial-gradient(56% 48% at 86% 6%, rgba(102, 186, 152, 0.28) 0%, rgba(102, 186, 152, 0) 68%),
-    radial-gradient(44% 40% at 52% 100%, rgba(214, 178, 128, 0.20) 0%, rgba(214, 178, 128, 0) 72%);
+* {
+  box-sizing: border-box;
 }
 
-.dark .sawt-canvas-bg {
-  background-color: var(--surface-page);
-  background-image:
-    radial-gradient(58% 48% at 16% 0%, rgba(196, 77, 35, 0.28) 0%, rgba(196, 77, 35, 0) 70%),
-    radial-gradient(54% 46% at 86% 8%, rgba(22, 121, 90, 0.28) 0%, rgba(22, 121, 90, 0) 68%),
-    radial-gradient(46% 38% at 50% 100%, rgba(182, 128, 66, 0.16) 0%, rgba(182, 128, 66, 0) 72%);
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--sawt-bg);
+  color: var(--sawt-text);
+  font-family: "IBM Plex Sans Arabic", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  overflow-x: clip;
 }
 
-.sawt-stage-field {
-  background-color: #ebe2d4;
-  background-image:
-    linear-gradient(125deg, #f0dfd0 0%, #e7e9e1 52%, #d8e9e1 100%),
-    radial-gradient(50% 95% at 15% 20%, rgba(196, 77, 35, 0.36) 0%, rgba(196, 77, 35, 0) 74%),
-    radial-gradient(50% 95% at 85% 80%, rgba(22, 121, 90, 0.34) 0%, rgba(22, 121, 90, 0) 74%);
+.font-en {
+  font-family: "Plus Jakarta Sans", "IBM Plex Sans Arabic", sans-serif;
 }
 
-.dark .sawt-stage-field {
-  background-color: #13191e;
-  background-image:
-    linear-gradient(125deg, #251916 0%, #141c20 52%, #11221e 100%),
-    radial-gradient(52% 95% at 18% 20%, rgba(225, 105, 62, 0.38) 0%, rgba(225, 105, 62, 0) 74%),
-    radial-gradient(52% 95% at 84% 80%, rgba(46, 168, 128, 0.34) 0%, rgba(46, 168, 128, 0) 74%);
-}
-
-.sawt-panel {
-  background-color: var(--surface-panel);
-  border: 1px solid var(--border-hairline);
-}
-
-.sawt-mono {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Custom slim scrollbars */
-.sawt-scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.sawt-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.sawt-scroll::-webkit-scrollbar-thumb {
-  background: rgba(128, 120, 110, 0.25);
-  border-radius: 999px;
-}
-
-.sawt-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 120, 110, 0.42);
+.font-mono-code {
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
 }

@@ -4,8 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -14,12 +17,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Reliable Accessibility text-insertion bridge modeled on Wispr Flow Android:
- * - Continuously tracks the last focused editable node across apps (WhatsApp, X, Chrome, Telegram, Notes)
- *   so tapping our floating overlay NEVER loses the target text field.
- * - Skips our own package, keyboards (IME windows), and password fields.
- * - Supports instant cursor-aware ACTION_SET_TEXT with ACTION_PASTE fallback for WebViews/search bars.
- * - Snapshots exact prior text BEFORE inserting so 1-tap Undo always restores cleanly.
+ * Wispr-Flow-style Accessibility Engine for Android:
+ * 1. Detects IMMEDIATELY whenever the user taps ANY text field or search bar (TikTok, WhatsApp,
+ *    Chrome, X, Telegram, Notes) or whenever the on-screen keyboard opens — emitting
+ *    `isInputSessionActive` and the exact pixel `keyboardTopPx` so the floating Sawt Mascot
+ *    pops up right above the keyboard automatically and hides when done!
+ * 2. Caches the focused editable node across interactive windows so tapping the floating bubble
+ *    NEVER loses focus of the search bar.
+ * 3. Inserts text directly at the cursor via ACTION_SET_TEXT with Clipboard+ACTION_PASTE fallback
+ *    (preserving original clipboard) and supports 1-tap Undo back to exact prior text.
  */
 class SawtAccessibilityService : AccessibilityService() {
 
@@ -33,6 +39,12 @@ class SawtAccessibilityService : AccessibilityService() {
 
         private val _serviceConnected = MutableStateFlow(false)
         val serviceConnected: StateFlow<Boolean> = _serviceConnected
+
+        private val _isInputSessionActive = MutableStateFlow(false)
+        val isInputSessionActive: StateFlow<Boolean> = _isInputSessionActive
+
+        private val _keyboardTopPx = MutableStateFlow(0)
+        val keyboardTopPx: StateFlow<Int> = _keyboardTopPx
 
         fun isEnabled(context: Context? = null): Boolean {
             if (instance != null) return true
@@ -48,12 +60,6 @@ class SawtAccessibilityService : AccessibilityService() {
             }
         }
 
-        /**
-         * Inserts text directly into the currently focused editable field.
-         * Returns `true` ONLY when text was genuinely inserted into an active text field;
-         * returns `false` (and copies to clipboard) when no text field is active or Accessibility is off,
-         * so FloatingPillService can display the Wispr-style temporary copy card!
-         */
         fun insertTextIntoActiveField(context: Context, textToInsert: String): Boolean {
             val svc = instance
             if (svc != null) {
@@ -84,10 +90,14 @@ class SawtAccessibilityService : AccessibilityService() {
     @Volatile
     private var cachedTimestampMs: Long = 0L
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val inspectRunnable = Runnable { inspectInputAndKeyboardState() }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         _serviceConnected.value = true
+        inspectInputAndKeyboardState()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -100,19 +110,64 @@ class SawtAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
             AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
-                val src = event.source ?: return
-                if (src.isEditable && !src.isPassword) {
+                val src = event.source
+                if (src != null && src.isEditable && !src.isPassword) {
                     cachedEditableNode = src
                     cachedTimestampMs = System.currentTimeMillis()
                 }
+                scheduleInspect()
             }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                // Keep searching fresh focus when user switches apps
-                val live = findLiveFocusedEditable()
-                if (live != null) {
-                    cachedEditableNode = live
-                    cachedTimestampMs = System.currentTimeMillis()
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                scheduleInspect()
+            }
+        }
+    }
+
+    private fun scheduleInspect() {
+        mainHandler.removeCallbacks(inspectRunnable)
+        mainHandler.postDelayed(inspectRunnable, 50L)
+    }
+
+    private fun inspectInputAndKeyboardState() {
+        val winList = try { windows } catch (_: Exception) { emptyList() }
+        var imeTop = 0
+        var imeVisible = false
+        var activeAppPkg = ""
+
+        for (w in winList) {
+            if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                val rect = Rect()
+                w.getBoundsInScreen(rect)
+                if (rect.height() > 120 && rect.top > 100) {
+                    imeVisible = true
+                    imeTop = rect.top
                 }
+            } else if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION && w.isActive) {
+                activeAppPkg = w.root?.packageName?.toString() ?: ""
+            }
+        }
+
+        val liveEditable = findLiveFocusedEditable()
+        if (liveEditable != null) {
+            cachedEditableNode = liveEditable
+            cachedTimestampMs = System.currentTimeMillis()
+        }
+
+        // Hide inside our own settings activity; show immediately whenever user is in ANY search bar/text box or IME!
+        val inOwnApp = activeAppPkg == packageName
+        val inputActive = !inOwnApp && (imeVisible || liveEditable != null)
+
+        _keyboardTopPx.value = if (imeVisible) imeTop else 0
+        _isInputSessionActive.value = inputActive
+
+        // Auto-start overlay service if user granted Overlay+Mic and tapped a search bar
+        if (inputActive && !FloatingPillService.running.value && Settings.canDrawOverlays(this)) {
+            try {
+                FloatingPillService.start(this)
+            } catch (_: Exception) {
+                // On Android 14+ background FGS restrictions, FloatingPillService stays running once opened from MainActivity
             }
         }
     }
@@ -121,9 +176,12 @@ class SawtAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        mainHandler.removeCallbacks(inspectRunnable)
         if (instance === this) {
             instance = null
             _serviceConnected.value = false
+            _isInputSessionActive.value = false
+            _keyboardTopPx.value = 0
         }
         cachedEditableNode = null
     }
@@ -137,11 +195,9 @@ class SawtAccessibilityService : AccessibilityService() {
     }
 
     private fun findLiveFocusedEditable(): AccessibilityNodeInfo? {
-        // 1. Check active window directly
         val direct = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
         if (isValidTarget(direct)) return direct
 
-        // 2. Scan all interactive application windows (skips IME keyboard & our overlay!)
         val winList = try { windows } catch (_: Exception) { emptyList() }
         for (window in winList) {
             if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
@@ -151,7 +207,6 @@ class SawtAccessibilityService : AccessibilityService() {
             if (isValidTarget(focused)) return focused
         }
 
-        // 3. Fallback: deep-scan active application window for any currently focused editable node
         for (window in winList) {
             if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val root = window.root ?: continue
@@ -181,7 +236,6 @@ class SawtAccessibilityService : AccessibilityService() {
             cachedTimestampMs = System.currentTimeMillis()
             return live
         }
-        // Only fall back to cached node if interacted with recently (<= 90 seconds) and still visible/attached
         val cached = cachedEditableNode
         if (cached != null && (System.currentTimeMillis() - cachedTimestampMs) <= 90_000L) {
             if (cached.refresh() && isValidTarget(cached)) {
@@ -200,7 +254,6 @@ class SawtAccessibilityService : AccessibilityService() {
         val isShowingHint = if (Build.VERSION.SDK_INT >= 26) node.isShowingHintText else false
         val existing = if (isShowingHint || (hintText != null && rawExisting == hintText)) "" else rawExisting
 
-        // Snapshot exact previous text BEFORE inserting so 1-tap Undo restores cleanly
         lastPreviousText = existing
 
         val selStart = if (node.textSelectionStart >= 0) {
@@ -218,12 +271,10 @@ class SawtAccessibilityService : AccessibilityService() {
         val payload = if (needSpaceBefore) " $insertText" else insertText
         val combined = existing.substring(0, selStart) + payload + existing.substring(selEnd)
 
-        // Ensure focus is active on the target node
         if (!node.isFocused) {
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         }
 
-        // Primary path: direct ACTION_SET_TEXT
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, combined)
         }
@@ -237,14 +288,12 @@ class SawtAccessibilityService : AccessibilityService() {
             return true
         }
 
-        // Secondary path: Clipboard + ACTION_PASTE (essential for Chrome address bar / WebViews / X compose)
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val prevClip = cm.primaryClip
         cm.setPrimaryClip(ClipData.newPlainText("Sawt Flow", payload))
         val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         if (pasted && prevClip != null) {
-            // Preserve user's original clipboard after paste completes
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            mainHandler.postDelayed({
                 try { cm.setPrimaryClip(prevClip) } catch (_: Exception) {}
             }, 350L)
         }

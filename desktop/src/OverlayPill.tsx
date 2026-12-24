@@ -4,15 +4,13 @@ import {
   Cancel01Icon,
   CheckmarkCircle02Icon,
   Copy01Icon,
-  Mic01Icon,
-  StopIcon,
   Undo02Icon,
 } from '@hugeicons/core-free-icons'
-import { GlassButton, GlassCard, GlassSurfaceProvider } from '@/components/liquid-glass'
+import { SawtMascot } from '@/SawtMascot'
 import { desktopApi, isTauriEnv } from '@/tauriBridge'
 import type { PillPayload } from '@/types'
 
-const BAR_COUNT = 18
+const BAR_COUNT = 14
 
 function formatTimer(sec: number): string {
   const s = Math.max(0, Math.floor(sec))
@@ -24,7 +22,7 @@ function formatTimer(sec: number): string {
 export default function OverlayPill() {
   const [pill, setPill] = useState<PillPayload>(() => ({
     status: isTauriEnv() ? 'idle' : 'recording',
-    level: 0.42,
+    level: 0.56,
     elapsedSec: 3.4,
     text: 'كان في الصالات اللي موجودة وجايبين معاهم أعتقد United States Sports Academy',
     error: null,
@@ -34,16 +32,16 @@ export default function OverlayPill() {
     hotkey: 'Ctrl+Win',
   }))
   const [bars, setBars] = useState<number[]>(() =>
-    Array.from({ length: BAR_COUNT }, (_, i) => 0.25 + Math.sin(i * 0.6) * 0.2),
+    Array.from({ length: BAR_COUNT }, (_, i) => 0.25 + Math.sin(i * 0.65) * 0.22),
   )
   const [hovering, setHovering] = useState(false)
   const hideTimerRef = useRef<number>(0)
 
   useEffect(() => {
+    document.body.classList.add('overlay-body')
     document.documentElement.lang = pill.uiLang
     document.documentElement.dir = pill.uiLang === 'ar' ? 'rtl' : 'ltr'
-    document.documentElement.classList.toggle('dark', pill.theme === 'dark')
-  }, [pill.uiLang, pill.theme])
+  }, [pill.uiLang])
 
   useEffect(() => {
     let unlisten: (() => void) | undefined
@@ -62,7 +60,6 @@ export default function OverlayPill() {
     return () => unlisten?.()
   }, [])
 
-  // Auto-hide the safety bar after 6s when done/error unless hovering
   useEffect(() => {
     window.clearTimeout(hideTimerRef.current)
     if ((pill.status === 'done' || pill.status === 'error') && !hovering && isTauriEnv()) {
@@ -77,148 +74,135 @@ export default function OverlayPill() {
   if (pill.status === 'idle') return null
 
   return (
-    <GlassSurfaceProvider surface="liquid">
-      <div
-        onMouseEnter={() => setHovering(true)}
-        onMouseLeave={() => setHovering(false)}
-        className="flex h-screen w-screen items-center justify-center p-2.5"
-      >
-        <div className="sawt-hero-field relative w-full max-w-[456px] overflow-hidden rounded-[30px] border border-white/20 p-1.5 shadow-2xl">
-          <GlassCard
-            live={pill.status === 'recording' || pill.status === 'transcribing'}
-            surface="liquid"
-            blur={6}
-            className="relative flex w-full items-center justify-between gap-2.5 rounded-[24px] px-3.5 py-2.5"
-          >
-            {pill.status === 'recording' && (
-              <>
-                <div className="flex items-center gap-2.5">
-                  <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#C44D23] text-white">
-                    <HugeiconsIcon icon={Mic01Icon} size={16} />
-                  </span>
-                  <div className="flex flex-col leading-tight">
-                    <span className="text-xs font-bold">
-                      {isAr ? 'جاري الاستماع…' : 'Listening…'}
-                    </span>
-                    <span dir="ltr" className="sawt-mono text-[11px] opacity-75">
-                      {formatTimer(pill.elapsedSec)} · {pill.hotkey}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Live reactive audio level bars */}
-                <div dir="ltr" className="flex h-8 flex-1 items-center justify-center gap-[3px] px-1">
-                  {bars.map((v, idx) => (
-                    <span
-                      key={idx}
-                      className="w-[3px] rounded-full bg-[#C44D23] transition-[height] duration-75 dark:bg-[#F0825A]"
-                      style={{ height: `${Math.round(6 + v * 22)}px` }}
-                    />
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <GlassButton
-                    size="sm"
-                    aria-label={isAr ? 'إلغاء' : 'Cancel'}
-                    icon={<HugeiconsIcon icon={Cancel01Icon} />}
-                    className="w-8 !px-0"
-                    onClick={() => void desktopApi.cancelDictation()}
-                  />
-                  <GlassButton
-                    size="sm"
-                    material="tinted"
-                    className="bg-[#C44D23] text-white"
-                    icon={<HugeiconsIcon icon={StopIcon} />}
-                    iconPosition="start"
-                    onClick={() => void desktopApi.toggleDictation()}
-                  >
-                    {isAr ? 'إدراج' : 'Insert'}
-                  </GlassButton>
-                </div>
-              </>
-            )}
-
-            {pill.status === 'transcribing' && (
-              <div className="flex w-full items-center justify-between gap-3 py-1">
-                <div className="flex items-center gap-2.5">
-                  <span className="h-3 w-3 animate-pulse rounded-full bg-[#16795A]" />
-                  <span className="text-xs font-semibold">
-                    {isAr ? 'جاري التحويل محلياً بـ Cohere 2.0…' : 'Transcribing locally…'}
-                  </span>
-                </div>
-                <span dir="ltr" className="sawt-mono text-[11px] opacity-70">
-                  {pill.elapsedSec.toFixed(1)}s
+    <div
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      className="flex h-screen w-screen items-center justify-center p-2.5"
+    >
+      <div className="flex w-full max-w-[456px] items-center justify-between gap-3 rounded-[26px] border border-[#FF421C]/80 bg-[#120E0D] px-3.5 py-2.5 text-white shadow-[0_20px_50px_rgba(0,0,0,0.55)]">
+        {pill.status === 'recording' && (
+          <>
+            <div className="flex items-center gap-2.5">
+              <SawtMascot mood="listening" amplitude={Math.max(0.3, pill.level)} size={40} rounded={12} />
+              <div className="flex flex-col leading-tight">
+                <span className="text-xs font-bold text-white">
+                  {isAr ? 'جاري الاستماع…' : 'Listening…'}
+                </span>
+                <span dir="ltr" className="sawt-mono text-[11px] text-[#A69C98]">
+                  {formatTimer(pill.elapsedSec)} · {pill.hotkey}
                 </span>
               </div>
-            )}
+            </div>
 
-            {pill.status === 'done' && (
-              <div className="flex w-full flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <HugeiconsIcon
-                      icon={CheckmarkCircle02Icon}
-                      size={16}
-                      className="shrink-0 text-[#16795A] dark:text-[#4AD1A3]"
-                    />
-                    <p dir="auto" className="truncate text-xs font-semibold">
-                      {pill.text}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Close"
-                    onClick={() => void desktopApi.hideOverlay()}
-                    className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full opacity-60 hover:bg-black/10 hover:opacity-100"
-                  >
-                    <HugeiconsIcon icon={Cancel01Icon} size={13} />
-                  </button>
-                </div>
+            <div dir="ltr" className="flex h-8 flex-1 items-center justify-center gap-[3px] px-1">
+              {bars.map((v, idx) => (
+                <span
+                  key={idx}
+                  className="w-[3px] rounded-full transition-[height] duration-75"
+                  style={{
+                    height: `${Math.round(6 + v * 22)}px`,
+                    backgroundColor: v > 0.55 ? '#FF421C' : '#FFFFFF',
+                  }}
+                />
+              ))}
+            </div>
 
-                {/* Safety Net Recovery Row: Undo · Re-Paste · Copy (all 32px sm, 8px apart) */}
-                <div className="flex items-center justify-end gap-2">
-                  <GlassButton
-                    size="sm"
-                    icon={<HugeiconsIcon icon={Undo02Icon} />}
-                    iconPosition="start"
-                    onClick={() => void desktopApi.undoLastPaste()}
-                  >
-                    {isAr ? 'تراجع Undo' : 'Undo'}
-                  </GlassButton>
-                  <GlassButton
-                    size="sm"
-                    icon={<HugeiconsIcon icon={Copy01Icon} />}
-                    iconPosition="start"
-                    onClick={() => void desktopApi.copyText(pill.text)}
-                  >
-                    {isAr ? 'نسخ' : 'Copy'}
-                  </GlassButton>
-                  <GlassButton
-                    size="sm"
-                    material="tinted"
-                    className="bg-[#16795A] text-white"
-                    onClick={() => void desktopApi.repasteText(pill.text)}
-                  >
-                    {isAr ? 'إعادة لصق' : 'Re-Paste'}
-                  </GlassButton>
-                </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={isAr ? 'إلغاء' : 'Cancel'}
+                onClick={() => void desktopApi.cancelDictation()}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#322825] bg-[#1F1917] text-[#E6DDD9] transition-colors hover:bg-[#2C2320]"
+              >
+                <HugeiconsIcon icon={Cancel01Icon} size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void desktopApi.toggleDictation()}
+                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[#FF421C] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#E63612]"
+              >
+                <span>✓</span>
+                <span>{isAr ? 'إدراج' : 'Insert'}</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {pill.status === 'transcribing' && (
+          <div className="flex w-full items-center justify-between gap-3 py-0.5">
+            <div className="flex items-center gap-2.5">
+              <SawtMascot mood="thinking" size={36} rounded={11} />
+              <span className="text-xs font-bold text-white">
+                {isAr ? 'جاري التحويل محلياً…' : 'Transcribing locally…'}
+              </span>
+            </div>
+            <span dir="ltr" className="sawt-mono text-[11px] font-semibold text-[#FF7B61]">
+              {pill.elapsedSec.toFixed(1)}s
+            </span>
+          </div>
+        )}
+
+        {pill.status === 'done' && (
+          <div className="flex w-full flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <SawtMascot mood="happy" size={28} rounded={8} />
+                <p dir="auto" className="truncate text-xs font-semibold text-white">
+                  {pill.text}
+                </p>
               </div>
-            )}
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => void desktopApi.hideOverlay()}
+                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#A69C98] hover:bg-white/10 hover:text-white"
+              >
+                <HugeiconsIcon icon={Cancel01Icon} size={13} />
+              </button>
+            </div>
 
-            {pill.status === 'error' && (
-              <div className="flex w-full items-center justify-between gap-2 py-0.5">
-                <span className="truncate text-xs font-semibold text-red-700 dark:text-red-300">
-                  {pill.error || (isAr ? 'حدث خطأ أثناء التسجيل' : 'Dictation error')}
-                </span>
-                <GlassButton size="sm" onClick={() => void desktopApi.hideOverlay()}>
-                  {isAr ? 'إغلاق' : 'Dismiss'}
-                </GlassButton>
-              </div>
-            )}
-          </GlassCard>
-        </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void desktopApi.undoLastPaste()}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#322825] bg-[#1F1917] px-3 py-1 text-[11px] font-bold text-white hover:border-[#FF421C]"
+              >
+                <HugeiconsIcon icon={Undo02Icon} size={13} />
+                <span>{isAr ? 'تراجع Undo' : 'Undo'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void desktopApi.copyText(pill.text)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-[#322825] bg-[#1F1917] px-3 py-1 text-[11px] font-bold text-white hover:border-[#FF421C]"
+              >
+                <HugeiconsIcon icon={Copy01Icon} size={13} />
+                <span>{isAr ? 'نسخ' : 'Copy'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void desktopApi.repasteText(pill.text)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[#FF421C] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#E63612]"
+              >
+                <HugeiconsIcon icon={CheckmarkCircle02Icon} size={13} />
+                <span>{isAr ? 'إعادة لصق' : 'Re-Paste'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {pill.status === 'error' && (
+          <div className="flex w-full items-center justify-between gap-2 text-xs text-[#FF8C73]">
+            <span className="truncate font-semibold">{pill.error || (isAr ? 'حدث خطأ' : 'Error')}</span>
+            <button
+              type="button"
+              onClick={() => void desktopApi.hideOverlay()}
+              className="rounded-full bg-[#241D1B] px-2.5 py-1 text-white"
+            >
+              ×
+            </button>
+          </div>
+        )}
       </div>
-    </GlassSurfaceProvider>
+    </div>
   )
 }

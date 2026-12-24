@@ -44,6 +44,7 @@ object DictationVault {
 
     fun init(context: Context) {
         _dockSlot.value = getDockSlot(context)
+        _autoShowOnInput.value = isAutoShowOnInput(context)
         val f = vaultFile(context)
         if (!f.isFile) {
             _entries.value = emptyList()
@@ -172,6 +173,17 @@ object DictationVault {
 
     fun setSoundCuesEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("sound_cues", enabled).apply()
+    }
+
+    private val _autoShowOnInput = MutableStateFlow(true)
+    val autoShowOnInput: StateFlow<Boolean> = _autoShowOnInput
+
+    fun isAutoShowOnInput(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("auto_show_on_input", true)
+
+    fun setAutoShowOnInput(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("auto_show_on_input", enabled).apply()
+        _autoShowOnInput.value = enabled
     }
 
     fun isHapticsEnabled(context: Context): Boolean =

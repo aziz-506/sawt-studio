@@ -14,14 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,8 +30,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -46,22 +37,15 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-
-private val ObsidianBg = Color(0xFF06080E)
-private val GlassInk = Color(0xFFF4F6FA)
-private val GlassMuted = Color(0xFF9BA4B5)
-private val AccentBlue = Color(0xFF7FA6FF)
-private val AccentEmerald = Color(0xFF34D399)
-private val AccentEmber = Color(0xFFE86F45)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,13 +56,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         DictationVault.init(this)
         setContent {
-            SawtFlowLiquidGlassApp()
+            SawtFlowBrandApp()
         }
     }
 }
 
 @Composable
-fun SawtFlowLiquidGlassApp() {
+fun SawtFlowBrandApp() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -98,6 +82,8 @@ fun SawtFlowLiquidGlassApp() {
     var cleanStyle by remember { mutableStateOf(DictationVault.isCleanStyle(context)) }
     var soundCues by remember { mutableStateOf(DictationVault.isSoundCuesEnabled(context)) }
     var haptics by remember { mutableStateOf(DictationVault.isHapticsEnabled(context)) }
+    var autoShowOnInput by remember { mutableStateOf(DictationVault.isAutoShowOnInput(context)) }
+    var userStoppedManually by remember { mutableStateOf(false) }
     var modelRefreshTick by remember { mutableIntStateOf(0) }
 
     var hasMic by remember {
@@ -109,7 +95,6 @@ fun SawtFlowLiquidGlassApp() {
     var hasOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var hasAccessibility by remember { mutableStateOf(SawtAccessibilityService.isEnabled(context)) }
 
-    // Live refresh permissions immediately whenever user returns from Android Settings!
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -125,6 +110,13 @@ fun SawtFlowLiquidGlassApp() {
 
     LaunchedEffect(accessibilityConnected) {
         hasAccessibility = SawtAccessibilityService.isEnabled(context)
+    }
+
+    // Wispr Flow zero-friction auto-arm: once Mic & Overlay are granted, keep service silently ready!
+    LaunchedEffect(hasMic, hasOverlay, userStoppedManually) {
+        if (hasMic && hasOverlay && !FloatingPillService.running.value && !userStoppedManually) {
+            try { FloatingPillService.start(context) } catch (_: Exception) {}
+        }
     }
 
     val micLauncher = rememberLauncherForActivityResult(
@@ -145,30 +137,31 @@ fun SawtFlowLiquidGlassApp() {
         ModelManager.isDownloaded(context, activeModel)
     }
 
-    val darkScheme = darkColorScheme(
-        primary = AccentBlue,
-        secondary = AccentEmerald,
-        background = ObsidianBg,
-        surface = Color(0xFF10141F),
-        onBackground = GlassInk,
-        onSurface = GlassInk
+    val colorScheme = darkColorScheme(
+        primary = SawtBrand.Vermilion,
+        secondary = SawtBrand.White,
+        background = SawtBrand.Obsidian,
+        surface = SawtBrand.Surface,
+        onPrimary = SawtBrand.White,
+        onBackground = SawtBrand.White,
+        onSurface = SawtBrand.White
     )
 
     CompositionLocalProvider(
         LocalLayoutDirection provides if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
-        MaterialTheme(colorScheme = darkScheme) {
-            Box(modifier = Modifier.fillMaxSize().background(ObsidianBg)) {
-                // 1. Live animated ambient light canvas behind all Liquid Glass cards
-                LiquidMeshBackdrop(pillRunning = pillRunning)
-
-                // 2. Main scrollable workspace
+        MaterialTheme(colorScheme = colorScheme) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(SawtBrand.Obsidian)
+            ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .statusBarsPadding()
                 ) {
-                    // Sleek top header bar
+                    // Clean Vermilion-accented Header Bar
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -180,52 +173,33 @@ fun SawtFlowLiquidGlassApp() {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Box(
+                            SawtMascotAnimated(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(Color(0x38FFFFFF), Color(0x14FFFFFF))
-                                        )
-                                    )
-                                    .border(
-                                        1.dp,
-                                        Brush.linearGradient(
-                                            listOf(Color(0x66FFFFFF), Color(0x14FFFFFF))
-                                        ),
-                                        RoundedCornerShape(13.dp)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Rounded.GraphicEq,
-                                    contentDescription = null,
-                                    tint = GlassInk,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(13.dp)),
+                                mood = if (pillRunning) MascotMood.LISTENING else MascotMood.IDLE,
+                                voiceAmp = if (pillRunning) 0.55f else 0.2f
+                            )
                             Column {
                                 Text(
                                     text = if (isAr) "صَوت فلو" else "Sawt Flow",
                                     fontSize = 19.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = GlassInk
+                                    color = SawtBrand.White
                                 )
                                 Text(
                                     text = if (isAr) "إملاء فوري أوفلاين · 14 لغة" else "Offline Voice Flow · 14 Languages",
                                     fontSize = 11.5.sp,
-                                    color = GlassMuted
+                                    color = SawtBrand.Muted
                                 )
                             }
                         }
 
-                        // Compact glass language toggle pill
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0x1FFFFFFF))
-                                .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                                .background(SawtBrand.SurfaceElevated)
+                                .border(1.dp, SawtBrand.Border, CircleShape)
                                 .clickable {
                                     val next = if (isAr) "en" else "ar"
                                     uiLang = next
@@ -237,12 +211,11 @@ fun SawtFlowLiquidGlassApp() {
                                 text = if (isAr) "EN" else "عربي",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = GlassInk
+                                color = SawtBrand.White
                             )
                         }
                     }
 
-                    // Screen body
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -307,13 +280,16 @@ fun SawtFlowLiquidGlassApp() {
                                         return@FlowHomeScreen
                                     }
                                     if (pillRunning) {
+                                        userStoppedManually = true
                                         SoundCuePlayer.playCancel(context)
                                         FloatingPillService.stop(context)
                                     } else {
+                                        userStoppedManually = false
                                         SoundCuePlayer.playStart(context)
                                         FloatingPillService.start(context)
                                     }
-                                }
+                                },
+                                onTapMascot = { SoundCuePlayer.playStart(context) }
                             )
 
                             1 -> VaultScreen(
@@ -372,6 +348,7 @@ fun SawtFlowLiquidGlassApp() {
                                 cleanStyle = cleanStyle,
                                 soundCues = soundCues,
                                 haptics = haptics,
+                                autoShowOnInput = autoShowOnInput,
                                 dlState = dlState,
                                 refreshTick = modelRefreshTick,
                                 onDownload = { id ->
@@ -410,14 +387,18 @@ fun SawtFlowLiquidGlassApp() {
                                 onHapticsChange = { enabled ->
                                     haptics = enabled
                                     DictationVault.setHapticsEnabled(context, enabled)
+                                },
+                                onAutoShowChange = { enabled ->
+                                    autoShowOnInput = enabled
+                                    DictationVault.setAutoShowOnInput(context, enabled)
                                 }
                             )
                         }
                     }
                 }
 
-                // 3. Floating Liquid Glass Bottom Pill Navigation Dock
-                FloatingGlassBottomDock(
+                // Crisp solid bottom pill nav dock (NO jelly Liquid Glass!)
+                CrispBottomDock(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
@@ -438,101 +419,27 @@ fun SawtFlowLiquidGlassApp() {
 }
 
 @Composable
-private fun LiquidMeshBackdrop(pillRunning: Boolean) {
-    val infinite = rememberInfiniteTransition(label = "liquid_mesh")
-    val drift by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 12_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "drift"
-    )
-    val primaryGlow by animateColorAsState(
-        targetValue = if (pillRunning) Color(0x3834D399) else Color(0x366D8EFF),
-        animationSpec = tween(700),
-        label = "glow"
-    )
-
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primaryGlow, Color.Transparent),
-                center = Offset(w * (0.22f + drift * 0.14f), h * (0.14f + drift * 0.05f)),
-                radius = w * 0.85f
-            ),
-            radius = w * 0.85f,
-            center = Offset(w * (0.22f + drift * 0.14f), h * (0.14f + drift * 0.05f))
-        )
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x2AE86F45), Color.Transparent),
-                center = Offset(w * (0.85f - drift * 0.12f), h * (0.42f + drift * 0.06f)),
-                radius = w * 0.72f
-            ),
-            radius = w * 0.72f,
-            center = Offset(w * (0.85f - drift * 0.12f), h * (0.42f + drift * 0.06f))
-        )
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0x2238BDF8), Color.Transparent),
-                center = Offset(w * 0.48f, h * (0.88f - drift * 0.08f)),
-                radius = w * 0.78f
-            ),
-            radius = w * 0.78f,
-            center = Offset(w * 0.48f, h * (0.88f - drift * 0.08f))
-        )
-    }
-}
-
-/** Authentic layered Liquid Glass container with specular highlight rim. */
-@Composable
-private fun LiquidGlassCard(
+private fun BrandCard(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 26.dp,
-    tint: Color = Color(0x17FFFFFF),
-    borderAccent: Color = Color(0x42FFFFFF),
+    bgColor: Color = SawtBrand.Surface,
+    borderColor: Color = SawtBrand.Border,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = RoundedCornerShape(24.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        tint,
-                        Color(0x0BFFFFFF),
-                        Color(0x100E131E)
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        borderAccent,
-                        Color(0x14FFFFFF),
-                        Color(0x24FFFFFF)
-                    )
-                ),
-                shape = shape
-            )
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
             .padding(contentPadding),
         content = content
     )
 }
 
 @Composable
-private fun FloatingGlassBottomDock(
+private fun CrispBottomDock(
     modifier: Modifier = Modifier,
     isAr: Boolean,
     selectedTab: Int,
@@ -546,16 +453,8 @@ private fun FloatingGlassBottomDock(
     Row(
         modifier = modifier
             .clip(CircleShape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xDD171B26), Color(0xEB0E111A))
-                )
-            )
-            .border(
-                1.dp,
-                Brush.verticalGradient(listOf(Color(0x4AFFFFFF), Color(0x16FFFFFF))),
-                CircleShape
-            )
+            .background(SawtBrand.Surface)
+            .border(1.dp, SawtBrand.Border, CircleShape)
             .padding(6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -565,12 +464,7 @@ private fun FloatingGlassBottomDock(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (selected) Color(0x28FFFFFF) else Color.Transparent)
-                    .border(
-                        width = if (selected) 1.dp else 0.dp,
-                        color = if (selected) Color(0x44FFFFFF) else Color.Transparent,
-                        shape = CircleShape
-                    )
+                    .background(if (selected) SawtBrand.Vermilion else Color.Transparent)
                     .clickable { onSelect(idx) }
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -579,14 +473,14 @@ private fun FloatingGlassBottomDock(
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (selected) GlassInk else GlassMuted,
-                    modifier = Modifier.size(19.dp)
+                    tint = if (selected) SawtBrand.White else SawtBrand.Muted,
+                    modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = label,
                     fontSize = 12.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (selected) GlassInk else GlassMuted
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) SawtBrand.White else SawtBrand.Muted
                 )
             }
         }
@@ -609,38 +503,68 @@ private fun FlowHomeScreen(
     onOpenAppInfo: () -> Unit,
     onRequestAccessibility: () -> Unit,
     onDownloadNano: () -> Unit,
-    onTogglePill: () -> Unit
+    onTogglePill: () -> Unit,
+    onTapMascot: () -> Unit
 ) {
+    var mascotHappy by remember { mutableStateOf(false) }
+    LaunchedEffect(mascotHappy) {
+        if (mascotHappy) {
+            delay(900L)
+            mascotHappy = false
+        }
+    }
+
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 112.dp)
     ) {
-        // Hero Liquid Glass Control Card
+        // Signature Bold #FF421C Vermilion Mascot Hero Card!
         item {
-            LiquidGlassCard(
-                tint = if (pillRunning) Color(0x2234D399) else Color(0x1E7FA6FF),
-                borderAccent = if (pillRunning) Color(0x6634D399) else Color(0x55FFFFFF)
+            BrandCard(
+                bgColor = SawtBrand.Vermilion,
+                borderColor = Color(0x44FFFFFF),
+                contentPadding = PaddingValues(20.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(86.dp)
+                            .clip(RoundedCornerShape(22.dp))
+                            .border(2.dp, Color(0x55FFFFFF), RoundedCornerShape(22.dp))
+                            .clickable {
+                                mascotHappy = true
+                                onTapMascot()
+                            }
+                    ) {
+                        SawtMascotAnimated(
+                            modifier = Modifier.fillMaxSize(),
+                            mood = when {
+                                mascotHappy -> MascotMood.HAPPY
+                                pillRunning -> MascotMood.LISTENING
+                                else -> MascotMood.IDLE
+                            },
+                            voiceAmp = if (pillRunning) 0.62f else 0.25f
+                        )
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (isAr) "الفقاعة العائمة — Wispr Flow" else "Floating Glass Bubble",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GlassInk
+                            text = if (isAr) "تكلّم في أي تطبيق" else "Speak in any app",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = SawtBrand.White
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (isAr)
-                                "مثبّتة على طرف الشاشة بدون إزعاج — اضغط وتكلّم، اضغط ✓ للإدراج الفوري، ولو خارج حقل كتابة تظهر لك بطاقة نسخ مؤقتة."
+                                "اضغط الشخصية العائمة وتكلّم، ثم اضغط ✓ ليكتب فوراً أو يطلع لك بطاقة نسخ مؤقتة."
                             else
-                                "Magnetically docked at the screen edge — tap to speak, tap ✓ to insert instantly, or copy from the temporary glass card.",
+                                "Tap the docked Sawt buddy, speak naturally, and tap ✓ to insert instantly or copy.",
                             fontSize = 12.5.sp,
-                            color = GlassMuted,
+                            color = Color(0xF0FFFFFF),
                             lineHeight = 19.sp
                         )
                     }
@@ -649,8 +573,8 @@ private fun FlowHomeScreen(
                 Button(
                     onClick = onTogglePill,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (pillRunning) AccentEmerald else GlassInk,
-                        contentColor = Color(0xFF0A0D14)
+                        containerColor = if (pillRunning) SawtBrand.Obsidian else SawtBrand.White,
+                        contentColor = if (pillRunning) SawtBrand.White else SawtBrand.Vermilion
                     ),
                     shape = CircleShape,
                     modifier = Modifier.fillMaxWidth().height(50.dp)
@@ -663,96 +587,91 @@ private fun FlowHomeScreen(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (pillRunning) {
-                            if (isAr) "إيقاف الفقاعة العائمة" else "Stop Floating Bubble"
+                            if (isAr) "إيقاف الفقاعة العائمة" else "Stop Floating Buddy"
                         } else {
-                            if (isAr) "تشغيل الفقاعة العائمة" else "Start Floating Bubble"
+                            if (isAr) "تشغيل الفقاعة العائمة الآن" else "Start Floating Buddy"
                         },
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.ExtraBold,
                         fontSize = 14.5.sp
                     )
                 }
             }
         }
 
-        // Model download banner if not yet downloaded
         if (!modelReady) {
             item {
-                LiquidGlassCard(tint = Color(0x1FE86F45), borderAccent = Color(0x55E86F45)) {
+                BrandCard(borderColor = SawtBrand.Vermilion) {
                     Text(
-                        text = if (isAr) "حمّل النموذج الأوفلاين أولاً (335 MB)" else "Download Offline Model (335 MB)",
+                        text = if (isAr) "حمّل النموذج الأوفلاين (335 MB)" else "Download Offline Model (335 MB)",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
-                        color = GlassInk
+                        color = SawtBrand.White
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = if (isAr)
-                            "Cohere Transcribe 2.0 Nano يشتغل 100% على جهازك بدون نت — سعودي + إنجليزي + 14 لغة."
+                            "Cohere Transcribe 2.0 Nano يعمل 100% على جهازك بدون إنترنت — سعودي + إنجليزي + 14 لغة."
                         else
-                            "Cohere Transcribe 2.0 Nano runs 100% offline on-device — Arabic, English & 14 languages.",
+                            "Cohere Transcribe 2.0 Nano runs 100% offline on-device for Arabic, English & 14 languages.",
                         fontSize = 12.5.sp,
-                        color = GlassMuted
+                        color = SawtBrand.Muted
                     )
                     Spacer(Modifier.height(12.dp))
                     if (dlState.activeModelId != null) {
                         LinearProgressIndicator(
                             progress = { dlState.percent / 100f },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                            color = AccentEmber,
-                            trackColor = Color(0x24FFFFFF)
+                            color = SawtBrand.Vermilion,
+                            trackColor = SawtBrand.SurfaceElevated
                         )
                         Spacer(Modifier.height(6.dp))
-                        Text("${dlState.percent}%", fontSize = 12.sp, color = GlassInk)
+                        Text("${dlState.percent}%", fontSize = 12.sp, color = SawtBrand.White)
                     } else {
                         Button(
                             onClick = onDownloadNano,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentEmber,
-                                contentColor = Color.White
+                                containerColor = SawtBrand.Vermilion,
+                                contentColor = SawtBrand.White
                             ),
                             shape = CircleShape
                         ) {
                             Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "تحميل Nano الآن" else "Download Nano", fontWeight = FontWeight.SemiBold)
+                            Text(if (isAr) "تحميل Nano الآن" else "Download Nano", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
 
-        // Magnetic Edge Dock Position Selector (6 clean slots — just like Wispr!)
+        // Magnetic 6-Slot Edge Dock Picker
         item {
-            LiquidGlassCard {
+            BrandCard {
                 Text(
-                    text = if (isAr) "موقع تثبيت الفقاعة على طرف الشاشة" else "Magnetic Edge Dock Position",
+                    text = if (isAr) "موقع تثبيت الفقاعة على طرف الشاشة" else "Magnetic Edge Dock Slot",
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = GlassInk
+                    color = SawtBrand.White
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (isAr)
-                        "اختر المكان المفضل (أو اسحب الفقاعة مباشرة وتنجذب لأقرب طرف بدون ما تبقى بنص الشاشة)."
+                        "تنجذب الفقاعة لأحد هذه المواضع الـ 6 تلقائياً ولا تعلق بنص الشاشة أبداً."
                     else
-                        "Pick your preferred edge slot (or drag the bubble — it snaps cleanly to the nearest edge).",
+                        "Snaps cleanly to one of 6 edge positions — never blocks the center of your screen.",
                     fontSize = 12.sp,
-                    color = GlassMuted
+                    color = SawtBrand.Muted
                 )
                 Spacer(Modifier.height(12.dp))
-                DockPositionPicker(
-                    selected = selectedDock,
-                    onSelect = onSelectDock
-                )
+                DockPositionPicker(selected = selectedDock, onSelect = onSelectDock)
             }
         }
 
-        // Setup permissions checklist
         item {
-            SetupGlassRow(
+            SetupRow(
                 icon = Icons.Rounded.Mic,
                 title = if (isAr) "1. إذن المايكروفون" else "1. Microphone",
-                subtitle = if (isAr) "لتسجيل صوتك ومعالجته محلياً على جهازك" else "On-device speech capture",
+                subtitle = if (isAr) "لتسجيل صوتك محلياً على جهازك" else "On-device speech capture",
                 ready = hasMic,
                 actionLabel = if (isAr) "سماح" else "Allow",
                 onAction = onRequestMic
@@ -760,10 +679,10 @@ private fun FlowHomeScreen(
         }
 
         item {
-            SetupGlassRow(
+            SetupRow(
                 icon = Icons.Rounded.Layers,
                 title = if (isAr) "2. الظهور فوق التطبيقات" else "2. Display Over Apps",
-                subtitle = if (isAr) "لإظهار الفقاعة العائمة فوق واتساب وكل التطبيقات" else "Shows bubble over WhatsApp & all apps",
+                subtitle = if (isAr) "لإظهار الفقاعة العائمة فوق واتساب وكل التطبيقات" else "Displays bubble over all apps",
                 ready = hasOverlay,
                 actionLabel = if (isAr) "تفعيل" else "Enable",
                 onAction = onRequestOverlay
@@ -771,9 +690,8 @@ private fun FlowHomeScreen(
         }
 
         item {
-            LiquidGlassCard(
-                tint = if (hasAccessibility) Color(0x1634D399) else Color(0x16FFFFFF),
-                borderAccent = if (hasAccessibility) Color(0x5034D399) else Color(0x38FFFFFF),
+            BrandCard(
+                borderColor = if (hasAccessibility) SawtBrand.Vermilion else SawtBrand.Border,
                 contentPadding = PaddingValues(16.dp)
             ) {
                 Row(
@@ -789,29 +707,29 @@ private fun FlowHomeScreen(
                         Icon(
                             Icons.Rounded.AutoFixHigh,
                             contentDescription = null,
-                            tint = if (hasAccessibility) AccentEmerald else AccentBlue
+                            tint = if (hasAccessibility) SawtBrand.Vermilion else SawtBrand.White
                         )
                         Column {
                             Text(
                                 text = if (isAr) "3. الكتابة المباشرة والتراجع (Undo)" else "3. Direct Auto-Insert & Undo",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
-                                color = GlassInk
+                                color = SawtBrand.White
                             )
                             Text(
                                 text = if (isAr)
-                                    if (hasAccessibility) "مفعّل — يدرج الكلام تلقائياً داخل أي حقل كتابة ✓"
+                                    if (hasAccessibility) "مفعّل — يكتب مباشرة داخل أي حقل كتابة ✓"
                                     else "يكتب الكلام تلقائياً في شريط الكتابة (مثل Wispr Flow)"
                                 else
                                     if (hasAccessibility) "Active — inserts text directly at cursor ✓"
                                     else "Inserts dictated text directly into text boxes",
                                 fontSize = 12.sp,
-                                color = GlassMuted
+                                color = SawtBrand.Muted
                             )
                         }
                     }
                     if (hasAccessibility) {
-                        Icon(Icons.Rounded.CheckCircle, null, tint = AccentEmerald)
+                        Icon(Icons.Rounded.CheckCircle, null, tint = SawtBrand.Vermilion)
                     }
                 }
 
@@ -819,11 +737,11 @@ private fun FlowHomeScreen(
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = if (isAr)
-                            "تنبيه أجهزة سامسونج/أندرويد 14+: إذا ظهرت رسالة «تم منع التطبيق من الوصول»، اضغط الخطوة (أ) ثم النقاط الثلاث (⋮) أعلى الشاشة ← «السماح بالإعدادات المقيدة»، ثم اضغط الخطوة (ب)."
+                            "لأجهزة سامسونج/أندرويد 14+: اضغط (أ) ثم النقاط الثلاث (⋮) فوق ← «السماح بالإعدادات المقيدة»، ثم اضغط (ب) لتفعيل الإدراج التلقائي."
                         else
-                            "Android 14+/Samsung note: If you see \"Restricted setting\", tap Step A -> 3 dots (⋮) -> \"Allow restricted settings\", then tap Step B.",
+                            "Samsung/Android 14+: Tap (A) -> 3 dots (⋮) -> \"Allow restricted settings\", then tap (B).",
                         fontSize = 11.5.sp,
-                        color = Color(0xFFD6DEEE),
+                        color = Color(0xFFD8CCC8),
                         lineHeight = 17.5.sp
                     )
                     Spacer(Modifier.height(10.dp))
@@ -834,13 +752,13 @@ private fun FlowHomeScreen(
                         OutlinedButton(
                             onClick = onOpenAppInfo,
                             shape = CircleShape,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x44FFFFFF)),
+                            border = BorderStroke(1.dp, SawtBrand.Border),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
                                 if (isAr) "أ. معلومات التطبيق" else "A. App Info",
                                 fontSize = 12.sp,
-                                color = GlassInk,
+                                color = SawtBrand.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -848,8 +766,8 @@ private fun FlowHomeScreen(
                         Button(
                             onClick = onRequestAccessibility,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = AccentBlue,
-                                contentColor = Color(0xFF0A0D14)
+                                containerColor = SawtBrand.Vermilion,
+                                contentColor = SawtBrand.White
                             ),
                             shape = CircleShape,
                             modifier = Modifier.weight(1f)
@@ -870,53 +788,46 @@ private fun FlowHomeScreen(
 }
 
 @Composable
-private fun DockPositionPicker(
-    selected: DockSlot,
-    onSelect: (DockSlot) -> Unit
-) {
-    // Mini phone preview with 6 clickable magnetic edge dock pills (always LTR spatial coordinates!)
+private fun DockPositionPicker(selected: DockSlot, onSelect: (DockSlot) -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(136.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(Color(0x3805070C))
-                .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(20.dp))
+                .height(132.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(SawtBrand.Obsidian)
+                .border(1.dp, SawtBrand.Border, RoundedCornerShape(18.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
-            // Left edge column (3 slots)
             Column(
                 modifier = Modifier.align(Alignment.CenterStart).fillMaxHeight(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 listOf(DockSlot.LEFT_TOP, DockSlot.LEFT_MID, DockSlot.LEFT_BOTTOM).forEach { slot ->
-                    DockSlotChip(active = selected == slot) { onSelect(slot) }
+                    DockSlotPill(active = selected == slot) { onSelect(slot) }
                 }
             }
 
-            // Center subtle phone indicator
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(Icons.Rounded.Smartphone, null, tint = Color(0x44FFFFFF), modifier = Modifier.size(28.dp))
+                Icon(Icons.Rounded.Smartphone, null, tint = SawtBrand.Border, modifier = Modifier.size(28.dp))
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = selected.key.replace("_", " · ").uppercase(),
                     fontSize = 10.sp,
-                    color = GlassMuted,
-                    fontWeight = FontWeight.Medium
+                    color = SawtBrand.Muted,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
-            // Right edge column (3 slots)
             Column(
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 listOf(DockSlot.RIGHT_TOP, DockSlot.RIGHT_MID, DockSlot.RIGHT_BOTTOM).forEach { slot ->
-                    DockSlotChip(active = selected == slot) { onSelect(slot) }
+                    DockSlotPill(active = selected == slot) { onSelect(slot) }
                 }
             }
         }
@@ -924,34 +835,25 @@ private fun DockPositionPicker(
 }
 
 @Composable
-private fun DockSlotChip(active: Boolean, onClick: () -> Unit) {
+private fun DockSlotPill(active: Boolean, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .width(42.dp)
             .height(28.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) AccentBlue else Color(0x1CFFFFFF))
-            .border(
-                width = 1.dp,
-                color = if (active) Color.White else Color(0x30FFFFFF),
-                shape = RoundedCornerShape(10.dp)
-            )
+            .background(if (active) SawtBrand.Vermilion else SawtBrand.SurfaceElevated)
+            .border(1.dp, if (active) SawtBrand.White else SawtBrand.Border, RoundedCornerShape(10.dp))
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
         if (active) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF0A0D14))
-            )
+            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(SawtBrand.White))
         }
     }
 }
 
 @Composable
-private fun SetupGlassRow(
+private fun SetupRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -959,9 +861,8 @@ private fun SetupGlassRow(
     actionLabel: String,
     onAction: () -> Unit
 ) {
-    LiquidGlassCard(
-        tint = if (ready) Color(0x1534D399) else Color(0x14FFFFFF),
-        borderAccent = if (ready) Color(0x4834D399) else Color(0x30FFFFFF),
+    BrandCard(
+        borderColor = if (ready) Color(0x66FF421C) else SawtBrand.Border,
         contentPadding = PaddingValues(14.dp)
     ) {
         Row(
@@ -974,26 +875,26 @@ private fun SetupGlassRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(icon, null, tint = if (ready) AccentEmerald else GlassMuted)
+                Icon(icon, null, tint = if (ready) SawtBrand.Vermilion else SawtBrand.Muted)
                 Column {
-                    Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = GlassInk)
-                    Text(subtitle, fontSize = 12.sp, color = GlassMuted)
+                    Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = SawtBrand.White)
+                    Text(subtitle, fontSize = 12.sp, color = SawtBrand.Muted)
                 }
             }
             Spacer(Modifier.width(8.dp))
             if (ready) {
-                Icon(Icons.Rounded.CheckCircle, null, tint = AccentEmerald)
+                Icon(Icons.Rounded.CheckCircle, null, tint = SawtBrand.Vermilion)
             } else {
                 Button(
                     onClick = onAction,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0x28FFFFFF),
-                        contentColor = GlassInk
+                        containerColor = SawtBrand.Vermilion,
+                        contentColor = SawtBrand.White
                     ),
                     shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1011,20 +912,20 @@ private fun VaultScreen(
 ) {
     if (entries.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(bottom = 80.dp), contentAlignment = Alignment.Center) {
-            LiquidGlassCard(modifier = Modifier.padding(horizontal = 12.dp)) {
+            BrandCard(modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text(
                     text = if (isAr) "سجل الأمان فارغ حالياً" else "Safety Vault is empty",
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
-                    color = GlassInk
+                    color = SawtBrand.White
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (isAr)
-                        "كل جملة تتكلمها بالفقاعة العائمة تُحفظ هنا تلقائياً مع ملف الصوت عشان ما يضيع كلامك أبداً."
+                        "كل جملة تتكلمها تُحفظ هنا تلقائياً مع ملف الصوت عشان ما يضيع كلامك أبداً."
                     else
                         "Every dictation and its audio clip are auto-saved here so you never lose a word.",
-                    color = GlassMuted,
+                    color = SawtBrand.Muted,
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 )
@@ -1038,8 +939,8 @@ private fun VaultScreen(
         contentPadding = PaddingValues(bottom = 112.dp)
     ) {
         items(entries, key = { it.id }) { item ->
-            LiquidGlassCard(contentPadding = PaddingValues(16.dp)) {
-                Text(item.text, fontSize = 15.sp, lineHeight = 24.sp, color = GlassInk)
+            BrandCard(contentPadding = PaddingValues(16.dp)) {
+                Text(item.text, fontSize = 15.sp, lineHeight = 24.sp, color = SawtBrand.White)
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1049,21 +950,21 @@ private fun VaultScreen(
                     Button(
                         onClick = { onCopy(item.text) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0x28FFFFFF),
-                            contentColor = GlassInk
+                            containerColor = SawtBrand.Vermilion,
+                            contentColor = SawtBrand.White
                         ),
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text(if (isAr) "نسخ" else "Copy", fontSize = 12.sp)
+                        Text(if (isAr) "نسخ" else "Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = { onShare(item.text) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0x18FFFFFF),
-                            contentColor = GlassInk
+                            containerColor = SawtBrand.SurfaceElevated,
+                            contentColor = SawtBrand.White
                         ),
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
@@ -1072,12 +973,12 @@ private fun VaultScreen(
                     }
                     if (item.audioPath != null) {
                         IconButton(onClick = { onRetranscribe(item) }) {
-                            Icon(Icons.Rounded.Refresh, null, tint = AccentEmerald)
+                            Icon(Icons.Rounded.Refresh, null, tint = SawtBrand.Vermilion)
                         }
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { onDelete(item.id) }) {
-                        Icon(Icons.Rounded.DeleteOutline, null, tint = GlassMuted)
+                        Icon(Icons.Rounded.DeleteOutline, null, tint = SawtBrand.Muted)
                     }
                 }
             }
@@ -1093,6 +994,7 @@ private fun ModelsAndSettingsScreen(
     cleanStyle: Boolean,
     soundCues: Boolean,
     haptics: Boolean,
+    autoShowOnInput: Boolean,
     dlState: DownloadUiState,
     refreshTick: Int,
     onDownload: (String) -> Unit,
@@ -1101,7 +1003,8 @@ private fun ModelsAndSettingsScreen(
     onLanguageChange: (String) -> Unit,
     onCleanStyleChange: (Boolean) -> Unit,
     onSoundCuesChange: (Boolean) -> Unit,
-    onHapticsChange: (Boolean) -> Unit
+    onHapticsChange: (Boolean) -> Unit,
+    onAutoShowChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     LazyColumn(
@@ -1113,52 +1016,49 @@ private fun ModelsAndSettingsScreen(
                 ModelManager.isDownloaded(context, spec.id)
             }
             val isActive = downloaded && activeModel == spec.id
-            LiquidGlassCard(
-                tint = if (isActive) Color(0x1B34D399) else Color(0x14FFFFFF),
-                borderAccent = if (isActive) Color(0x5034D399) else Color(0x34FFFFFF)
-            ) {
+            BrandCard(borderColor = if (isActive) SawtBrand.Vermilion else SawtBrand.Border) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(if (isAr) spec.nameAr else spec.nameEn, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = GlassInk)
-                    Text("${spec.sizeMb} MB", fontSize = 12.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
+                    Text(if (isAr) spec.nameAr else spec.nameEn, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = SawtBrand.White)
+                    Text("${spec.sizeMb} MB", fontSize = 12.sp, color = SawtBrand.Vermilion, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(if (isAr) spec.descAr else spec.descEn, fontSize = 12.5.sp, color = GlassMuted)
+                Text(if (isAr) spec.descAr else spec.descEn, fontSize = 12.5.sp, color = SawtBrand.Muted)
                 Spacer(Modifier.height(12.dp))
 
                 if (dlState.activeModelId == spec.id) {
                     LinearProgressIndicator(
                         progress = { dlState.percent / 100f },
                         modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                        color = AccentBlue,
-                        trackColor = Color(0x24FFFFFF)
+                        color = SawtBrand.Vermilion,
+                        trackColor = SawtBrand.SurfaceElevated
                     )
                     Spacer(Modifier.height(6.dp))
-                    Text("${dlState.percent}%", fontSize = 12.sp, color = GlassInk)
+                    Text("${dlState.percent}%", fontSize = 12.sp, color = SawtBrand.White)
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (isActive) {
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(Color(0x2834D399))
-                                    .border(1.dp, Color(0x5534D399), CircleShape)
+                                    .background(SawtBrand.VermilionSoft)
+                                    .border(1.dp, SawtBrand.Vermilion, CircleShape)
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     if (isAr) "نشط وجاهز ✓" else "Active & Ready ✓",
-                                    color = AccentEmerald,
+                                    color = SawtBrand.Vermilion,
                                     fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         } else if (downloaded) {
                             Button(
                                 onClick = { onActivate(spec.id) },
-                                colors = ButtonDefaults.buttonColors(containerColor = GlassInk, contentColor = Color(0xFF0A0D14)),
+                                colors = ButtonDefaults.buttonColors(containerColor = SawtBrand.White, contentColor = SawtBrand.Obsidian),
                                 shape = CircleShape
                             ) {
                                 Text(if (isAr) "تفعيل" else "Use", fontWeight = FontWeight.Bold)
@@ -1167,7 +1067,7 @@ private fun ModelsAndSettingsScreen(
                             Button(
                                 onClick = { onDownload(spec.id) },
                                 enabled = dlState.activeModelId == null,
-                                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color(0xFF0A0D14)),
+                                colors = ButtonDefaults.buttonColors(containerColor = SawtBrand.Vermilion, contentColor = SawtBrand.White),
                                 shape = CircleShape
                             ) {
                                 Text(if (isAr) "تحميل النموذج" else "Download", fontWeight = FontWeight.Bold)
@@ -1177,9 +1077,9 @@ private fun ModelsAndSettingsScreen(
                             OutlinedButton(
                                 onClick = { onDeleteModel(spec.id) },
                                 shape = CircleShape,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x38FFFFFF))
+                                border = BorderStroke(1.dp, SawtBrand.Border)
                             ) {
-                                Text(if (isAr) "حذف" else "Delete", color = GlassMuted)
+                                Text(if (isAr) "حذف" else "Delete", color = SawtBrand.Muted)
                             }
                         }
                     }
@@ -1187,14 +1087,13 @@ private fun ModelsAndSettingsScreen(
             }
         }
 
-        // Dictation & Wispr Audio Preferences
         item {
-            LiquidGlassCard {
+            BrandCard {
                 Text(
                     if (isAr) "تفضيلات الإملاء والصوت" else "Dictation & Audio Feedback",
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp,
-                    color = GlassInk
+                    color = SawtBrand.White
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1203,21 +1102,26 @@ private fun ModelsAndSettingsScreen(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (sel) GlassInk else Color(0x1CFFFFFF))
-                                .border(1.dp, if (sel) GlassInk else Color(0x30FFFFFF), CircleShape)
+                                .background(if (sel) SawtBrand.Vermilion else SawtBrand.SurfaceElevated)
+                                .border(1.dp, if (sel) SawtBrand.Vermilion else SawtBrand.Border, CircleShape)
                                 .clickable { onLanguageChange(code) }
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Text(
                                 lbl,
                                 fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (sel) Color(0xFF0A0D14) else GlassInk
+                                fontWeight = FontWeight.Bold,
+                                color = SawtBrand.White
                             )
                         }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
+                SettingToggleRow(
+                    label = if (isAr) "الظهور التلقائي عند فتح أي خانة بحث أو كتابة (مثل Wispr Flow)" else "Auto-appear only in text/search fields (Wispr Flow)",
+                    checked = autoShowOnInput,
+                    onCheckedChange = onAutoShowChange
+                )
                 SettingToggleRow(
                     label = if (isAr) "أصوات التفاعل (عند البدء والإنهاء مثل Wispr)" else "Wispr-style interaction chimes",
                     checked = soundCues,
@@ -1252,17 +1156,17 @@ private fun SettingToggleRow(
         Text(
             text = label,
             fontSize = 13.sp,
-            color = GlassInk,
+            color = SawtBrand.White,
             modifier = Modifier.weight(1f).padding(end = 10.dp)
         )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF0A0D14),
-                checkedTrackColor = AccentEmerald,
-                uncheckedThumbColor = GlassMuted,
-                uncheckedTrackColor = Color(0x28FFFFFF)
+                checkedThumbColor = SawtBrand.White,
+                checkedTrackColor = SawtBrand.Vermilion,
+                uncheckedThumbColor = SawtBrand.Muted,
+                uncheckedTrackColor = SawtBrand.SurfaceElevated
             )
         )
     }
