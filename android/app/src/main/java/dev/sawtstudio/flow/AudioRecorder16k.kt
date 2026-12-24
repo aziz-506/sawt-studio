@@ -11,6 +11,13 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.sqrt
 
+/**
+ * Hardened 16 kHz mono PCM16 recorder for Android 8–15 (including Samsung One UI + WhatsApp coexistence).
+ * - Tries multiple audio sources (VOICE_RECOGNITION -> MIC -> DEFAULT -> CAMCORDER).
+ * - Calls startRecording() synchronously inside try/catch BEFORE spawning the worker thread so
+ *   any hardware/WhatsApp source conflict automatically falls through to the next source.
+ * - Never throws uncaught exceptions on the main or worker threads.
+ */
 class AudioRecorder16k {
     private val isRecording = AtomicBoolean(false)
     private var thread: Thread? = null
@@ -18,49 +25,89 @@ class AudioRecorder16k {
     private val pcm16List = ArrayList<Short>(16_000 * 10)
     private var startedAtMs: Long = 0L
 
+    @Volatile
+    var lastError: String? = null
+        private set
+
     fun active(): Boolean = isRecording.get()
 
     @SuppressLint("MissingPermission")
-    fun start(onLevel: (Float, Double) -> Unit): Boolean {
+    fun start(
+        onLevel: (Float, Double) -> Unit,
+        onError: ((String) -> Unit)? = null
+    ): Boolean {
         if (isRecording.get()) return true
-        val sampleRate = 16_000
-        val minBuf = AudioRecord.getMinBufferSize(
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4096)
+        lastError = null
 
-        var recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            sampleRate,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            minBuf * 2
-        )
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            recorder = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
+        val sampleRate = 16_000
+        val minBufRaw = try {
+            AudioRecord.getMinBufferSize(
                 sampleRate,
                 AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                minBuf * 2
+                AudioFormat.ENCODING_PCM_16BIT
             )
-            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                recorder.release()
-                return false
+        } catch (_: Throwable) {
+            4096
+        }
+        val bufSize = (if (minBufRaw > 0) minBufRaw * 2 else 8192).coerceAtLeast(8192)
+
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.DEFAULT,
+            MediaRecorder.AudioSource.CAMCORDER
+        )
+
+        var activeRecorder: AudioRecord? = null
+        var failureReason: String? = null
+
+        for (src in sources) {
+            var candidate: AudioRecord? = null
+            try {
+                candidate = AudioRecord(
+                    src,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufSize
+                )
+                if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                    candidate.release()
+                    candidate = null
+                    continue
+                }
+                candidate.startRecording()
+                if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                    activeRecorder = candidate
+                    break
+                } else {
+                    try { candidate.stop() } catch (_: Throwable) {}
+                    candidate.release()
+                    candidate = null
+                }
+            } catch (t: Throwable) {
+                failureReason = "${t.javaClass.simpleName}: ${t.message}"
+                try { candidate?.stop() } catch (_: Throwable) {}
+                try { candidate?.release() } catch (_: Throwable) {}
+                candidate = null
             }
+        }
+
+        val recorder = activeRecorder
+        if (recorder == null) {
+            lastError = failureReason ?: "AudioRecord init failed"
+            onError?.invoke(lastError!!)
+            return false
         }
 
         synchronized(samplesLock) { pcm16List.clear() }
         startedAtMs = System.currentTimeMillis()
         isRecording.set(true)
 
-        thread = Thread {
+        thread = Thread({
             val buf = ShortArray(1024)
             var lastEmit = 0L
             try {
-                recorder.startRecording()
                 while (isRecording.get()) {
                     val read = recorder.read(buf, 0, buf.size)
                     if (read > 0) {
@@ -74,21 +121,34 @@ class AudioRecorder16k {
                             }
                         }
                         val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 55L) {
+                        if (now - lastEmit >= 50L) {
                             lastEmit = now
                             val rms = sqrt(sumSq / read.toDouble()).toFloat()
                             val norm = (rms * 6.5f).coerceIn(0f, 1f)
-                            onLevel(norm, (now - startedAtMs) / 1000.0)
+                            try {
+                                onLevel(norm, (now - startedAtMs) / 1000.0)
+                            } catch (_: Throwable) {}
                         }
+                    } else if (read < 0) {
+                        lastError = "AudioRecord read error ($read)"
+                        break
                     }
                 }
+            } catch (t: Throwable) {
+                lastError = "${t.javaClass.simpleName}: ${t.message}"
             } finally {
+                isRecording.set(false)
                 try {
-                    recorder.stop()
-                } catch (_: Exception) {}
-                recorder.release()
+                    if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        recorder.stop()
+                    }
+                } catch (_: Throwable) {}
+                try {
+                    recorder.release()
+                } catch (_: Throwable) {}
             }
-        }.apply { start() }
+        }, "SawtAudioRecorder16k").apply { start() }
+
         return true
     }
 
@@ -96,7 +156,7 @@ class AudioRecorder16k {
         isRecording.set(false)
         try {
             thread?.join(1500)
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
         thread = null
         val shorts = synchronized(samplesLock) { pcm16List.toShortArray() }
         val floats = FloatArray(shorts.size) { i -> shorts[i] / 32768f }
@@ -107,7 +167,7 @@ class AudioRecorder16k {
         isRecording.set(false)
         try {
             thread?.join(1000)
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
         thread = null
         synchronized(samplesLock) { pcm16List.clear() }
     }

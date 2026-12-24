@@ -17,15 +17,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Wispr-Flow-style Accessibility Engine for Android:
- * 1. Detects IMMEDIATELY whenever the user taps ANY text field or search bar (TikTok, WhatsApp,
- *    Chrome, X, Telegram, Notes) or whenever the on-screen keyboard opens — emitting
- *    `isInputSessionActive` and the exact pixel `keyboardTopPx` so the floating Sawt Mascot
- *    pops up right above the keyboard automatically and hides when done!
- * 2. Caches the focused editable node across interactive windows so tapping the floating bubble
- *    NEVER loses focus of the search bar.
- * 3. Inserts text directly at the cursor via ACTION_SET_TEXT with Clipboard+ACTION_PASTE fallback
- *    (preserving original clipboard) and supports 1-tap Undo back to exact prior text.
+ * Hardened Wispr-Flow-style Accessibility Engine for Android 8–15:
+ * 1. Detects immediately when the user taps ANY text field or search bar (WhatsApp, TikTok,
+ *    Chrome, X, Telegram, Notes) or opens the keyboard, emitting `isInputSessionActive` and
+ *    exact `keyboardTopPx`.
+ * 2. Caches the focused editable node so tapping the floating Liquid Glass bubble never loses focus.
+ * 3. Inserts dictated text directly via ACTION_SET_TEXT with Clipboard+ACTION_PASTE fallback
+ *    (restoring previous clipboard) and 1-tap Undo.
+ * 4. Every window/node call is Throwable-guarded so stale WhatsApp/TikTok views can NEVER crash the app.
  */
 class SawtAccessibilityService : AccessibilityService() {
 
@@ -55,7 +54,7 @@ class SawtAccessibilityService : AccessibilityService() {
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
                 ) ?: return false
                 enabled.contains(context.packageName) && enabled.contains("SawtAccessibilityService")
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 false
             }
         }
@@ -63,7 +62,12 @@ class SawtAccessibilityService : AccessibilityService() {
         fun insertTextIntoActiveField(context: Context, textToInsert: String): Boolean {
             val svc = instance
             if (svc != null) {
-                val ok = svc.insertIntoFocusedNode(textToInsert)
+                val ok = try {
+                    svc.insertIntoFocusedNode(textToInsert)
+                } catch (t: Throwable) {
+                    CrashGuard.record(context, "Accessibility.insert", t)
+                    false
+                }
                 if (ok) return true
             }
             copyToClipboard(context, textToInsert)
@@ -73,14 +77,18 @@ class SawtAccessibilityService : AccessibilityService() {
         fun undoLastInsertion(): Boolean {
             val svc = instance ?: return false
             val prev = lastPreviousText ?: return false
-            return svc.restorePreviousText(prev)
+            return try {
+                svc.restorePreviousText(prev)
+            } catch (_: Throwable) {
+                false
+            }
         }
 
         fun copyToClipboard(context: Context, text: String) {
             try {
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("Sawt Flow", text))
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
     }
 
@@ -90,63 +98,78 @@ class SawtAccessibilityService : AccessibilityService() {
     @Volatile
     private var cachedTimestampMs: Long = 0L
 
+    private var lastAutoStartAttemptMs: Long = 0L
+
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val inspectRunnable = Runnable { inspectInputAndKeyboardState() }
+    private val inspectRunnable = Runnable { inspectInputAndKeyboardStateSafe() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        CrashGuard.install(this)
         instance = this
         _serviceConnected.value = true
-        inspectInputAndKeyboardState()
+        inspectInputAndKeyboardStateSafe()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        val pkg = event.packageName?.toString() ?: ""
-        if (pkg == packageName) return
+        try {
+            val pkg = event.packageName?.toString() ?: ""
+            if (pkg == packageName) return
 
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_FOCUSED,
-            AccessibilityEvent.TYPE_VIEW_CLICKED,
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
-            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
-                val src = event.source
-                if (src != null && src.isEditable && !src.isPassword) {
-                    cachedEditableNode = src
-                    cachedTimestampMs = System.currentTimeMillis()
+            when (event.eventType) {
+                AccessibilityEvent.TYPE_VIEW_FOCUSED,
+                AccessibilityEvent.TYPE_VIEW_CLICKED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+                AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED -> {
+                    val src = try { event.source } catch (_: Throwable) { null }
+                    if (src != null && isValidTarget(src)) {
+                        cachedEditableNode = src
+                        cachedTimestampMs = System.currentTimeMillis()
+                    }
+                    scheduleInspect()
                 }
-                scheduleInspect()
+                AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
+                    scheduleInspect()
+                }
             }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_WINDOWS_CHANGED,
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                scheduleInspect()
-            }
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun scheduleInspect() {
         mainHandler.removeCallbacks(inspectRunnable)
-        mainHandler.postDelayed(inspectRunnable, 50L)
+        mainHandler.postDelayed(inspectRunnable, 90L)
+    }
+
+    private fun inspectInputAndKeyboardStateSafe() {
+        try {
+            inspectInputAndKeyboardState()
+        } catch (t: Throwable) {
+            CrashGuard.record(this, "Accessibility.inspect", t)
+        }
     }
 
     private fun inspectInputAndKeyboardState() {
-        val winList = try { windows } catch (_: Exception) { emptyList() }
+        val winList = try { windows } catch (_: Throwable) { emptyList() }
         var imeTop = 0
         var imeVisible = false
         var activeAppPkg = ""
 
         for (w in winList) {
-            if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-                val rect = Rect()
-                w.getBoundsInScreen(rect)
-                if (rect.height() > 120 && rect.top > 100) {
-                    imeVisible = true
-                    imeTop = rect.top
+            try {
+                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+                    val rect = Rect()
+                    w.getBoundsInScreen(rect)
+                    if (rect.height() > 120 && rect.top > 100) {
+                        imeVisible = true
+                        imeTop = rect.top
+                    }
+                } else if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION && w.isActive) {
+                    activeAppPkg = w.root?.packageName?.toString() ?: ""
                 }
-            } else if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION && w.isActive) {
-                activeAppPkg = w.root?.packageName?.toString() ?: ""
-            }
+            } catch (_: Throwable) {}
         }
 
         val liveEditable = findLiveFocusedEditable()
@@ -155,20 +178,22 @@ class SawtAccessibilityService : AccessibilityService() {
             cachedTimestampMs = System.currentTimeMillis()
         }
 
-        // Hide inside our own settings activity; show immediately whenever user is in ANY search bar/text box or IME!
         val inOwnApp = activeAppPkg == packageName
         val inputActive = !inOwnApp && (imeVisible || liveEditable != null)
 
         _keyboardTopPx.value = if (imeVisible) imeTop else 0
         _isInputSessionActive.value = inputActive
 
-        // Auto-start overlay service if user granted Overlay+Mic and tapped a search bar
-        if (inputActive && !FloatingPillService.running.value && Settings.canDrawOverlays(this)) {
-            try {
-                FloatingPillService.start(this)
-            } catch (_: Exception) {
-                // On Android 14+ background FGS restrictions, FloatingPillService stays running once opened from MainActivity
-            }
+        // Gently start overlay in SPECIAL_USE mode (never MICROPHONE from background on Android 14/15!)
+        val now = System.currentTimeMillis()
+        if (
+            inputActive &&
+            !FloatingPillService.running.value &&
+            Settings.canDrawOverlays(this) &&
+            (now - lastAutoStartAttemptMs) > 10_000L
+        ) {
+            lastAutoStartAttemptMs = now
+            FloatingPillService.startOverlayOnly(this)
         }
     }
 
@@ -188,45 +213,59 @@ class SawtAccessibilityService : AccessibilityService() {
 
     private fun isValidTarget(node: AccessibilityNodeInfo?): Boolean {
         if (node == null) return false
-        if (!node.isEditable || node.isPassword) return false
-        val pkg = node.packageName?.toString() ?: ""
-        if (pkg == packageName) return false
-        return node.isVisibleToUser
+        return try {
+            if (!node.isEditable || node.isPassword) return false
+            val pkg = node.packageName?.toString() ?: ""
+            if (pkg == packageName) return false
+            node.isVisibleToUser
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun findLiveFocusedEditable(): AccessibilityNodeInfo? {
-        val direct = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-        if (isValidTarget(direct)) return direct
+        try {
+            val direct = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (isValidTarget(direct)) return direct
+        } catch (_: Throwable) {}
 
-        val winList = try { windows } catch (_: Exception) { emptyList() }
+        val winList = try { windows } catch (_: Throwable) { emptyList() }
         for (window in winList) {
-            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-            val root = window.root ?: continue
-            if (root.packageName?.toString() == packageName) continue
-            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (isValidTarget(focused)) return focused
+            try {
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val root = window.root ?: continue
+                if (root.packageName?.toString() == packageName) continue
+                val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                if (isValidTarget(focused)) return focused
+            } catch (_: Throwable) {}
         }
 
         for (window in winList) {
-            if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-            val root = window.root ?: continue
-            if (root.packageName?.toString() == packageName) continue
-            val found = findEditableRecursive(root, 0)
-            if (found != null) return found
+            try {
+                if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+                val root = window.root ?: continue
+                if (root.packageName?.toString() == packageName) continue
+                val found = findEditableRecursive(root, 0)
+                if (found != null) return found
+            } catch (_: Throwable) {}
         }
         return null
     }
 
     private fun findEditableRecursive(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
-        if (depth > 18) return null
-        if (node.isFocused && isValidTarget(node)) return node
-        val count = node.childCount
-        for (i in 0 until count) {
-            val child = node.getChild(i) ?: continue
-            val hit = findEditableRecursive(child, depth + 1)
-            if (hit != null) return hit
+        if (depth > 16) return null
+        return try {
+            if (node.isFocused && isValidTarget(node)) return node
+            val count = node.childCount.coerceAtMost(40)
+            for (i in 0 until count) {
+                val child = node.getChild(i) ?: continue
+                val hit = findEditableRecursive(child, depth + 1)
+                if (hit != null) return hit
+            }
+            null
+        } catch (_: Throwable) {
+            null
         }
-        return null
     }
 
     private fun resolveTargetEditable(): AccessibilityNodeInfo? {
@@ -238,8 +277,10 @@ class SawtAccessibilityService : AccessibilityService() {
         }
         val cached = cachedEditableNode
         if (cached != null && (System.currentTimeMillis() - cachedTimestampMs) <= 90_000L) {
-            if (cached.refresh() && isValidTarget(cached)) {
-                return cached
+            return try {
+                if (cached.refresh() && isValidTarget(cached)) cached else null
+            } catch (_: Throwable) {
+                null
             }
         }
         return null
@@ -247,7 +288,7 @@ class SawtAccessibilityService : AccessibilityService() {
 
     private fun insertIntoFocusedNode(insertText: String): Boolean {
         val node = resolveTargetEditable() ?: return false
-        node.refresh()
+        try { node.refresh() } catch (_: Throwable) {}
 
         val rawExisting = node.text?.toString() ?: ""
         val hintText = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null
@@ -272,7 +313,7 @@ class SawtAccessibilityService : AccessibilityService() {
         val combined = existing.substring(0, selStart) + payload + existing.substring(selEnd)
 
         if (!node.isFocused) {
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            try { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) } catch (_: Throwable) {}
         }
 
         val args = Bundle().apply {
@@ -284,17 +325,17 @@ class SawtAccessibilityService : AccessibilityService() {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, pos)
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, pos)
             }
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursorArgs)
+            try { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursorArgs) } catch (_: Throwable) {}
             return true
         }
 
         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val prevClip = cm.primaryClip
+        val prevClip = try { cm.primaryClip } catch (_: Throwable) { null }
         cm.setPrimaryClip(ClipData.newPlainText("Sawt Flow", payload))
         val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
         if (pasted && prevClip != null) {
             mainHandler.postDelayed({
-                try { cm.setPrimaryClip(prevClip) } catch (_: Exception) {}
+                try { cm.setPrimaryClip(prevClip) } catch (_: Throwable) {}
             }, 350L)
         }
         return pasted
@@ -302,7 +343,7 @@ class SawtAccessibilityService : AccessibilityService() {
 
     private fun restorePreviousText(previous: String): Boolean {
         val node = resolveTargetEditable() ?: return false
-        node.refresh()
+        try { node.refresh() } catch (_: Throwable) {}
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, previous)
         }
@@ -312,7 +353,7 @@ class SawtAccessibilityService : AccessibilityService() {
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, pos)
                 putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, pos)
             }
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursorArgs)
+            try { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursorArgs) } catch (_: Throwable) {}
             return true
         }
         return false

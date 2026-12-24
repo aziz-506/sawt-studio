@@ -4,8 +4,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object SawtNativeEngine {
+    @Volatile
+    private var nativeLibLoaded: Boolean = false
+
+    @Volatile
+    private var loadError: String? = null
+
     init {
-        System.loadLibrary("sawt_jni")
+        try {
+            System.loadLibrary("sawt_jni")
+            nativeLibLoaded = true
+        } catch (t: Throwable) {
+            nativeLibLoaded = false
+            loadError = "Native library failed to load: ${t.message}"
+        }
     }
 
     @Volatile
@@ -18,13 +30,20 @@ object SawtNativeEngine {
     external fun nativeClose()
 
     suspend fun loadModel(modelId: String, modelPath: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6)
-        val res = nativeLoadModel(modelPath, threads)
-        if (res == "OK") {
-            loadedModelId = modelId
-            Result.success(Unit)
-        } else {
-            Result.failure(IllegalStateException(res.removePrefix("ERR:")))
+        if (!nativeLibLoaded) {
+            return@withContext Result.failure(IllegalStateException(loadError ?: "Native engine unavailable"))
+        }
+        try {
+            val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6)
+            val res = nativeLoadModel(modelPath, threads)
+            if (res == "OK") {
+                loadedModelId = modelId
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException(res.removePrefix("ERR:")))
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
@@ -33,12 +52,19 @@ object SawtNativeEngine {
         language: String,
         cleanStyle: Boolean
     ): Result<String> = withContext(Dispatchers.IO) {
-        val langArg = if (language.isBlank() || language == "auto") null else language
-        val res = nativeTranscribe(pcm16k, langArg, cleanStyle)
-        if (res.startsWith("ERR:")) {
-            Result.failure(IllegalStateException(res.removePrefix("ERR:")))
-        } else {
-            Result.success(res.trim())
+        if (!nativeLibLoaded) {
+            return@withContext Result.failure(IllegalStateException(loadError ?: "Native engine unavailable"))
+        }
+        try {
+            val langArg = if (language.isBlank() || language == "auto") null else language
+            val res = nativeTranscribe(pcm16k, langArg, cleanStyle)
+            if (res.startsWith("ERR:")) {
+                Result.failure(IllegalStateException(res.removePrefix("ERR:")))
+            } else {
+                Result.success(res.trim())
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 }

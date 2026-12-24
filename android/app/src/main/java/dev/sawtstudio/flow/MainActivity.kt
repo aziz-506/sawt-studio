@@ -14,7 +14,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,7 +29,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -54,15 +56,16 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        CrashGuard.install(this)
         DictationVault.init(this)
         setContent {
-            SawtFlowBrandApp()
+            SawtFlowLiquidGlassApp()
         }
     }
 }
 
 @Composable
-fun SawtFlowBrandApp() {
+fun SawtFlowLiquidGlassApp() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
@@ -85,6 +88,18 @@ fun SawtFlowBrandApp() {
     var autoShowOnInput by remember { mutableStateOf(DictationVault.isAutoShowOnInput(context)) }
     var userStoppedManually by remember { mutableStateOf(false) }
     var modelRefreshTick by remember { mutableIntStateOf(0) }
+    var lastErrorText by remember { mutableStateOf(CrashGuard.readLastError(context)) }
+
+    // In-app live mic + offline transcription test state
+    val testRecorder = remember { AudioRecorder16k() }
+    var testRecording by remember { mutableStateOf(false) }
+    var testProcessing by remember { mutableStateOf(false) }
+    var testAmp by remember { mutableFloatStateOf(0.2f) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose { testRecorder.cancel() }
+    }
 
     var hasMic by remember {
         mutableStateOf(
@@ -102,6 +117,7 @@ fun SawtFlowBrandApp() {
                     PackageManager.PERMISSION_GRANTED
                 hasOverlay = Settings.canDrawOverlays(context)
                 hasAccessibility = SawtAccessibilityService.isEnabled(context)
+                lastErrorText = CrashGuard.readLastError(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -112,10 +128,10 @@ fun SawtFlowBrandApp() {
         hasAccessibility = SawtAccessibilityService.isEnabled(context)
     }
 
-    // Wispr Flow zero-friction auto-arm: once Mic & Overlay are granted, keep service silently ready!
+    // Wispr Flow zero-friction auto-arm while MainActivity is in foreground (Android 15 FGS eligible!)
     LaunchedEffect(hasMic, hasOverlay, userStoppedManually) {
         if (hasMic && hasOverlay && !FloatingPillService.running.value && !userStoppedManually) {
-            try { FloatingPillService.start(context) } catch (_: Exception) {}
+            FloatingPillService.start(context)
         }
     }
 
@@ -137,6 +153,13 @@ fun SawtFlowBrandApp() {
         ModelManager.isDownloaded(context, activeModel)
     }
 
+    // Real GPU GraphicsLayers for AGSL Liquid Glass Backdrop Refraction!
+    val ambientLayer = rememberGraphicsLayer()
+    val contentLayer = rememberGraphicsLayer()
+    val backdrops = remember(ambientLayer, contentLayer) {
+        LiquidGlassBackdrops(ambientLayer = ambientLayer, contentLayer = contentLayer)
+    }
+
     val colorScheme = darkColorScheme(
         primary = SawtBrand.Vermilion,
         secondary = SawtBrand.White,
@@ -148,264 +171,361 @@ fun SawtFlowBrandApp() {
     )
 
     CompositionLocalProvider(
-        LocalLayoutDirection provides if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
+        LocalLayoutDirection provides if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr,
+        LocalLiquidGlassBackdrops provides backdrops
     ) {
         MaterialTheme(colorScheme = colorScheme) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(SawtBrand.Obsidian)
-            ) {
-                Column(
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Capture layer #2: Backdrop + Scrolling Content (bent by the floating Liquid Glass Tab Bar!)
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
+                        .drawWithContent {
+                            contentLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(contentLayer)
+                        }
                 ) {
-                    // Clean Vermilion-accented Header Bar
-                    Row(
+                    // Capture layer #1: Vibrant animated #FF421C Vermilion + Light Ribbon Backdrop
+                    // (physically refracted through EVERY LiquidGlassCard & LiquidGlassButton!)
+                    SawtVermilionGlassBackdrop(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .fillMaxSize()
+                            .drawWithContent {
+                                ambientLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(ambientLayer)
+                            }
+                    )
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
                     ) {
+                        // Top Brand Header Bar with Liquid Glass Language Pill
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SawtMascotAnimated(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(RoundedCornerShape(13.dp)),
-                                mood = if (pillRunning) MascotMood.LISTENING else MascotMood.IDLE,
-                                voiceAmp = if (pillRunning) 0.55f else 0.2f
-                            )
-                            Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .border(1.4.dp, Color(0x88FFFFFF), RoundedCornerShape(14.dp))
+                                ) {
+                                    SawtMascotAnimated(
+                                        modifier = Modifier.fillMaxSize(),
+                                        mood = when {
+                                            testRecording -> MascotMood.LISTENING
+                                            testProcessing -> MascotMood.THINKING
+                                            pillRunning -> MascotMood.LISTENING
+                                            else -> MascotMood.IDLE
+                                        },
+                                        voiceAmp = if (testRecording) testAmp else if (pillRunning) 0.55f else 0.22f
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = if (isAr) "صَوت فلو" else "Sawt Flow",
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = SawtBrand.White
+                                    )
+                                    Text(
+                                        text = if (isAr) "Liquid Glass · إملاء فوري أوفلاين" else "Liquid Glass · Offline Voice Flow",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xD8FFE3DC)
+                                    )
+                                }
+                            }
+
+                            LiquidGlassButton(
+                                onClick = {
+                                    val next = if (isAr) "en" else "ar"
+                                    uiLang = next
+                                    DictationVault.setUiLang(context, next)
+                                },
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
                                 Text(
-                                    text = if (isAr) "صَوت فلو" else "Sawt Flow",
-                                    fontSize = 19.sp,
+                                    text = if (isAr) "EN" else "عربي",
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = SawtBrand.White
-                                )
-                                Text(
-                                    text = if (isAr) "إملاء فوري أوفلاين · 14 لغة" else "Offline Voice Flow · 14 Languages",
-                                    fontSize = 11.5.sp,
-                                    color = SawtBrand.Muted
                                 )
                             }
                         }
 
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(SawtBrand.SurfaceElevated)
-                                .border(1.dp, SawtBrand.Border, CircleShape)
-                                .clickable {
-                                    val next = if (isAr) "en" else "ar"
-                                    uiLang = next
-                                    DictationVault.setUiLang(context, next)
-                                }
-                                .padding(horizontal = 14.dp, vertical = 7.dp)
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
                         ) {
-                            Text(
-                                text = if (isAr) "EN" else "عربي",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SawtBrand.White
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    ) {
-                        when (selectedTab) {
-                            0 -> FlowHomeScreen(
-                                isAr = isAr,
-                                pillRunning = pillRunning,
-                                hasMic = hasMic,
-                                hasOverlay = hasOverlay,
-                                hasAccessibility = hasAccessibility,
-                                modelReady = activeDownloaded,
-                                dlState = dlState,
-                                selectedDock = dockSlot,
-                                onSelectDock = { slot ->
-                                    SoundCuePlayer.playSnapTick(context)
-                                    DictationVault.setDockSlot(context, slot)
-                                },
-                                onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                                onRequestOverlay = {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                            Uri.parse("package:${context.packageName}")
-                                        )
-                                    )
-                                },
-                                onOpenAppInfo = {
-                                    context.startActivity(
-                                        Intent(
-                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                            Uri.parse("package:${context.packageName}")
-                                        )
-                                    )
-                                },
-                                onRequestAccessibility = {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                },
-                                onDownloadNano = {
-                                    scope.launch {
-                                        ModelManager.downloadAndLoad(context, "nano-q4")
-                                        activeModel = "nano-q4"
-                                        modelRefreshTick++
-                                    }
-                                },
-                                onTogglePill = {
-                                    hasOverlay = Settings.canDrawOverlays(context)
-                                    hasAccessibility = SawtAccessibilityService.isEnabled(context)
-                                    if (!hasMic) {
-                                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        return@FlowHomeScreen
-                                    }
-                                    if (!hasOverlay) {
+                            when (selectedTab) {
+                                0 -> FlowHomeScreen(
+                                    isAr = isAr,
+                                    pillRunning = pillRunning,
+                                    hasMic = hasMic,
+                                    hasOverlay = hasOverlay,
+                                    hasAccessibility = hasAccessibility,
+                                    modelReady = activeDownloaded,
+                                    dlState = dlState,
+                                    selectedDock = dockSlot,
+                                    testRecording = testRecording,
+                                    testProcessing = testProcessing,
+                                    testAmp = testAmp,
+                                    testResult = testResult,
+                                    lastErrorText = lastErrorText,
+                                    onClearError = {
+                                        CrashGuard.clear(context)
+                                        lastErrorText = null
+                                    },
+                                    onSelectDock = { slot ->
+                                        SoundCuePlayer.playSnapTick(context)
+                                        DictationVault.setDockSlot(context, slot)
+                                    },
+                                    onRequestMic = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                    onRequestOverlay = {
                                         context.startActivity(
                                             Intent(
                                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                                 Uri.parse("package:${context.packageName}")
                                             )
                                         )
-                                        return@FlowHomeScreen
-                                    }
-                                    if (pillRunning) {
-                                        userStoppedManually = true
-                                        SoundCuePlayer.playCancel(context)
-                                        FloatingPillService.stop(context)
-                                    } else {
-                                        userStoppedManually = false
-                                        SoundCuePlayer.playStart(context)
-                                        FloatingPillService.start(context)
-                                    }
-                                },
-                                onTapMascot = { SoundCuePlayer.playStart(context) }
-                            )
-
-                            1 -> VaultScreen(
-                                isAr = isAr,
-                                entries = entries,
-                                onCopy = { txt ->
-                                    SawtAccessibilityService.copyToClipboard(context, txt)
-                                    SoundCuePlayer.playInserted(context)
-                                    Toast.makeText(
-                                        context,
-                                        if (isAr) "تم نسخ النص ✓" else "Copied ✓",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
-                                onShare = { txt ->
-                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, txt)
-                                    }
-                                    context.startActivity(Intent.createChooser(sendIntent, null))
-                                },
-                                onRetranscribe = { item ->
-                                    scope.launch {
-                                        val wav = item.audioPath?.let { File(it) }
-                                        if (wav == null || !wav.isFile) return@launch
-                                        val mFile = ModelManager.modelFile(context, activeModel) ?: return@launch
-                                        if (SawtNativeEngine.loadedModelId != activeModel) {
-                                            SawtNativeEngine.loadModel(activeModel, mFile.absolutePath)
-                                        }
-                                        val pcm = AudioRecorder16k.readWav16kAsFloat(wav)
-                                        val t0 = System.currentTimeMillis()
-                                        val res = SawtNativeEngine.transcribe(pcm, language, cleanStyle)
-                                        res.getOrNull()?.takeIf { it.isNotBlank() }?.let { fresh ->
-                                            DictationVault.updateText(
-                                                context,
-                                                item.id,
-                                                fresh,
-                                                (System.currentTimeMillis() - t0) / 1000.0
+                                    },
+                                    onOpenAppInfo = {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.parse("package:${context.packageName}")
                                             )
-                                            SoundCuePlayer.playInserted(context)
+                                        )
+                                    },
+                                    onRequestAccessibility = {
+                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    },
+                                    onDownloadNano = {
+                                        scope.launch {
+                                            ModelManager.downloadAndLoad(context, "nano-q4")
+                                            activeModel = "nano-q4"
+                                            modelRefreshTick++
+                                        }
+                                    },
+                                    onTogglePill = {
+                                        hasOverlay = Settings.canDrawOverlays(context)
+                                        hasAccessibility = SawtAccessibilityService.isEnabled(context)
+                                        if (!hasMic) {
+                                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            return@FlowHomeScreen
+                                        }
+                                        if (!hasOverlay) {
+                                            context.startActivity(
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}")
+                                                )
+                                            )
+                                            return@FlowHomeScreen
+                                        }
+                                        if (pillRunning) {
+                                            userStoppedManually = true
+                                            SoundCuePlayer.playCancel(context)
+                                            FloatingPillService.stop(context)
+                                        } else {
+                                            userStoppedManually = false
+                                            SoundCuePlayer.playStart(context)
+                                            FloatingPillService.start(context)
+                                        }
+                                    },
+                                    onToggleTestRecord = {
+                                        if (!hasMic) {
+                                            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            return@FlowHomeScreen
+                                        }
+                                        if (!activeDownloaded) {
                                             Toast.makeText(
                                                 context,
-                                                if (isAr) "تمت إعادة التفريغ ✓" else "Re-transcribed ✓",
+                                                if (isAr) "حمّل نموذج Nano (335 MB) أولاً" else "Download Nano first",
                                                 Toast.LENGTH_SHORT
                                             ).show()
+                                            return@FlowHomeScreen
                                         }
-                                    }
-                                },
-                                onDelete = { id -> DictationVault.deleteEntry(context, id) }
-                            )
+                                        if (testRecording) {
+                                            SoundCuePlayer.playConfirm(context)
+                                            testRecording = false
+                                            testProcessing = true
+                                            val (pcmFloat, _) = testRecorder.stop()
+                                            scope.launch {
+                                                val mFile = ModelManager.modelFile(context, activeModel)
+                                                if (mFile != null && SawtNativeEngine.loadedModelId != activeModel) {
+                                                    SawtNativeEngine.loadModel(activeModel, mFile.absolutePath)
+                                                }
+                                                val res = SawtNativeEngine.transcribe(pcmFloat, language, cleanStyle)
+                                                testProcessing = false
+                                                val out = res.getOrNull()?.trim().orEmpty()
+                                                testResult = if (out.isNotBlank()) {
+                                                    SoundCuePlayer.playInserted(context)
+                                                    out
+                                                } else {
+                                                    res.exceptionOrNull()?.message
+                                                        ?: if (isAr) "لم يُسمع كلام واضح — جرّب مرة ثانية" else "No speech detected"
+                                                }
+                                            }
+                                        } else if (!testProcessing) {
+                                            testResult = null
+                                            SoundCuePlayer.playStart(context)
+                                            val ok = testRecorder.start(
+                                                onLevel = { lvl, _ -> testAmp = lvl }
+                                            )
+                                            if (ok) {
+                                                testRecording = true
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    testRecorder.lastError ?: "Mic busy",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    onTapMascot = { SoundCuePlayer.playStart(context) }
+                                )
 
-                            2 -> ModelsAndSettingsScreen(
-                                isAr = isAr,
-                                activeModel = activeModel,
-                                language = language,
-                                cleanStyle = cleanStyle,
-                                soundCues = soundCues,
-                                haptics = haptics,
-                                autoShowOnInput = autoShowOnInput,
-                                dlState = dlState,
-                                refreshTick = modelRefreshTick,
-                                onDownload = { id ->
-                                    scope.launch {
-                                        ModelManager.downloadAndLoad(context, id)
-                                        activeModel = id
+                                1 -> VaultScreen(
+                                    isAr = isAr,
+                                    entries = entries,
+                                    onCopy = { txt ->
+                                        SawtAccessibilityService.copyToClipboard(context, txt)
+                                        SoundCuePlayer.playInserted(context)
+                                        Toast.makeText(
+                                            context,
+                                            if (isAr) "تم نسخ النص ✓" else "Copied ✓",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onShare = { txt ->
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, txt)
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, null))
+                                    },
+                                    onRetranscribe = { item ->
+                                        scope.launch {
+                                            val wav = item.audioPath?.let { File(it) }
+                                            if (wav == null || !wav.isFile) return@launch
+                                            val mFile = ModelManager.modelFile(context, activeModel) ?: return@launch
+                                            if (SawtNativeEngine.loadedModelId != activeModel) {
+                                                SawtNativeEngine.loadModel(activeModel, mFile.absolutePath)
+                                            }
+                                            val pcm = AudioRecorder16k.readWav16kAsFloat(wav)
+                                            val t0 = System.currentTimeMillis()
+                                            val res = SawtNativeEngine.transcribe(pcm, language, cleanStyle)
+                                            res.getOrNull()?.takeIf { it.isNotBlank() }?.let { fresh ->
+                                                DictationVault.updateText(
+                                                    context,
+                                                    item.id,
+                                                    fresh,
+                                                    (System.currentTimeMillis() - t0) / 1000.0
+                                                )
+                                                SoundCuePlayer.playInserted(context)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (isAr) "تمت إعادة التفريغ ✓" else "Re-transcribed ✓",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    onDelete = { id -> DictationVault.deleteEntry(context, id) }
+                                )
+
+                                2 -> ModelsAndSettingsScreen(
+                                    isAr = isAr,
+                                    activeModel = activeModel,
+                                    language = language,
+                                    cleanStyle = cleanStyle,
+                                    soundCues = soundCues,
+                                    haptics = haptics,
+                                    autoShowOnInput = autoShowOnInput,
+                                    dlState = dlState,
+                                    refreshTick = modelRefreshTick,
+                                    onDownload = { id ->
+                                        scope.launch {
+                                            ModelManager.downloadAndLoad(context, id)
+                                            activeModel = id
+                                            modelRefreshTick++
+                                        }
+                                    },
+                                    onActivate = { id ->
+                                        scope.launch {
+                                            val f = ModelManager.modelFile(context, id) ?: return@launch
+                                            SawtNativeEngine.loadModel(id, f.absolutePath)
+                                            DictationVault.setActiveModel(context, id)
+                                            activeModel = id
+                                            modelRefreshTick++
+                                        }
+                                    },
+                                    onDeleteModel = { id ->
+                                        ModelManager.deleteModel(context, id)
                                         modelRefreshTick++
+                                    },
+                                    onLanguageChange = { lang ->
+                                        language = lang
+                                        DictationVault.setLanguage(context, lang)
+                                    },
+                                    onCleanStyleChange = { clean ->
+                                        cleanStyle = clean
+                                        DictationVault.setCleanStyle(context, clean)
+                                    },
+                                    onSoundCuesChange = { enabled ->
+                                        soundCues = enabled
+                                        DictationVault.setSoundCuesEnabled(context, enabled)
+                                        if (enabled) SoundCuePlayer.playStart(context)
+                                    },
+                                    onHapticsChange = { enabled ->
+                                        haptics = enabled
+                                        DictationVault.setHapticsEnabled(context, enabled)
+                                    },
+                                    onAutoShowChange = { enabled ->
+                                        autoShowOnInput = enabled
+                                        DictationVault.setAutoShowOnInput(context, enabled)
                                     }
-                                },
-                                onActivate = { id ->
-                                    scope.launch {
-                                        val f = ModelManager.modelFile(context, id) ?: return@launch
-                                        SawtNativeEngine.loadModel(id, f.absolutePath)
-                                        DictationVault.setActiveModel(context, id)
-                                        activeModel = id
-                                        modelRefreshTick++
-                                    }
-                                },
-                                onDeleteModel = { id ->
-                                    ModelManager.deleteModel(context, id)
-                                    modelRefreshTick++
-                                },
-                                onLanguageChange = { lang ->
-                                    language = lang
-                                    DictationVault.setLanguage(context, lang)
-                                },
-                                onCleanStyleChange = { clean ->
-                                    cleanStyle = clean
-                                    DictationVault.setCleanStyle(context, clean)
-                                },
-                                onSoundCuesChange = { enabled ->
-                                    soundCues = enabled
-                                    DictationVault.setSoundCuesEnabled(context, enabled)
-                                    if (enabled) SoundCuePlayer.playStart(context)
-                                },
-                                onHapticsChange = { enabled ->
-                                    haptics = enabled
-                                    DictationVault.setHapticsEnabled(context, enabled)
-                                },
-                                onAutoShowChange = { enabled ->
-                                    autoShowOnInput = enabled
-                                    DictationVault.setAutoShowOnInput(context, enabled)
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
 
-                // Crisp solid bottom pill nav dock (NO jelly Liquid Glass!)
-                CrispBottomDock(
+                // Floating REAL AGSL Liquid Glass Bottom Dock (physically refracts scrolling content underneath!)
+                val navTabs = remember(isAr) {
+                    listOf(
+                        Triple(0, Icons.Rounded.Mic, if (isAr) "الرئيسية" else "Flow"),
+                        Triple(1, Icons.Rounded.History, if (isAr) "السجل" else "Vault"),
+                        Triple(2, Icons.Rounded.Tune, if (isAr) "الإعدادات" else "Models")
+                    )
+                }
+                LiquidGlassTabBar(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 14.dp),
-                    isAr = isAr,
-                    selectedTab = selectedTab,
+                        .padding(horizontal = 20.dp, vertical = 14.dp)
+                        .fillMaxWidth(),
+                    tabs = navTabs,
+                    selectedIndex = selectedTab,
                     onSelect = { idx ->
+                        SoundCuePlayer.playSnapTick(context)
                         if (idx == 0) {
                             hasOverlay = Settings.canDrawOverlays(context)
                             hasAccessibility = SawtAccessibilityService.isEnabled(context)
@@ -419,71 +539,27 @@ fun SawtFlowBrandApp() {
 }
 
 @Composable
-private fun BrandCard(
+private fun GlassPanelCard(
     modifier: Modifier = Modifier,
-    bgColor: Color = SawtBrand.Surface,
-    borderColor: Color = SawtBrand.Border,
+    tintedVermilion: Boolean = false,
     contentPadding: PaddingValues = PaddingValues(18.dp),
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(24.dp)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(bgColor)
-            .border(1.dp, borderColor, shape)
-            .padding(contentPadding),
-        content = content
-    )
-}
-
-@Composable
-private fun CrispBottomDock(
-    modifier: Modifier = Modifier,
-    isAr: Boolean,
-    selectedTab: Int,
-    onSelect: (Int) -> Unit
-) {
-    val items = listOf(
-        Triple(0, Icons.Rounded.Mic, if (isAr) "الرئيسية" else "Flow"),
-        Triple(1, Icons.Rounded.History, if (isAr) "السجل" else "Vault"),
-        Triple(2, Icons.Rounded.Tune, if (isAr) "الإعدادات" else "Models")
-    )
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(SawtBrand.Surface)
-            .border(1.dp, SawtBrand.Border, CircleShape)
-            .padding(6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
+    LiquidGlassSurface(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 26.dp,
+        tintColor = if (tintedVermilion) Color(0x88FF421C) else Color(0x30140E0D),
+        borderTint = if (tintedVermilion) Color(0x99FFFFFF) else Color(0x55FFFFFF),
+        blurRadius = 15.dp,
+        refractStrength = 16.dp,
+        dispersion = 2.4.dp
     ) {
-        items.forEach { (idx, icon, label) ->
-            val selected = selectedTab == idx
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (selected) SawtBrand.Vermilion else Color.Transparent)
-                    .clickable { onSelect(idx) }
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = if (selected) SawtBrand.White else SawtBrand.Muted,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = label,
-                    fontSize = 12.5.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (selected) SawtBrand.White else SawtBrand.Muted
-                )
-            }
-        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            content = content
+        )
     }
 }
 
@@ -497,6 +573,12 @@ private fun FlowHomeScreen(
     modelReady: Boolean,
     dlState: DownloadUiState,
     selectedDock: DockSlot,
+    testRecording: Boolean,
+    testProcessing: Boolean,
+    testAmp: Float,
+    testResult: String?,
+    lastErrorText: String?,
+    onClearError: () -> Unit,
     onSelectDock: (DockSlot) -> Unit,
     onRequestMic: () -> Unit,
     onRequestOverlay: () -> Unit,
@@ -504,6 +586,7 @@ private fun FlowHomeScreen(
     onRequestAccessibility: () -> Unit,
     onDownloadNano: () -> Unit,
     onTogglePill: () -> Unit,
+    onToggleTestRecord: () -> Unit,
     onTapMascot: () -> Unit
 ) {
     var mascotHappy by remember { mutableStateOf(false) }
@@ -516,13 +599,12 @@ private fun FlowHomeScreen(
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(bottom = 112.dp)
+        contentPadding = PaddingValues(bottom = 118.dp)
     ) {
-        // Signature Bold #FF421C Vermilion Mascot Hero Card!
+        // Signature #FF421C Vermilion Liquid Glass Hero Card
         item {
-            BrandCard(
-                bgColor = SawtBrand.Vermilion,
-                borderColor = Color(0x44FFFFFF),
+            GlassPanelCard(
+                tintedVermilion = true,
                 contentPadding = PaddingValues(20.dp)
             ) {
                 Row(
@@ -533,8 +615,8 @@ private fun FlowHomeScreen(
                     Box(
                         modifier = Modifier
                             .size(86.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .border(2.dp, Color(0x55FFFFFF), RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(24.dp))
+                            .border(1.8.dp, Color(0xAAFFFFFF), RoundedCornerShape(24.dp))
                             .clickable {
                                 mascotHappy = true
                                 onTapMascot()
@@ -543,45 +625,45 @@ private fun FlowHomeScreen(
                         SawtMascotAnimated(
                             modifier = Modifier.fillMaxSize(),
                             mood = when {
+                                testRecording -> MascotMood.LISTENING
+                                testProcessing -> MascotMood.THINKING
                                 mascotHappy -> MascotMood.HAPPY
                                 pillRunning -> MascotMood.LISTENING
                                 else -> MascotMood.IDLE
                             },
-                            voiceAmp = if (pillRunning) 0.62f else 0.25f
+                            voiceAmp = if (testRecording) testAmp else if (pillRunning) 0.62f else 0.25f
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isAr) "تكلّم في أي تطبيق" else "Speak in any app",
-                            fontSize = 20.sp,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = SawtBrand.White
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = if (isAr)
-                                "اضغط الشخصية العائمة وتكلّم، ثم اضغط ✓ ليكتب فوراً أو يطلع لك بطاقة نسخ مؤقتة."
+                                "تظهر فقاعة صَوت الزجاجية تلقائياً فوق الكيبورد عند فتح أي خانة بحث أو محادثة."
                             else
-                                "Tap the docked Sawt buddy, speak naturally, and tap ✓ to insert instantly or copy.",
+                                "Your Liquid Glass Sawt buddy pops up above the keyboard in any search bar or chat.",
                             fontSize = 12.5.sp,
-                            color = Color(0xF0FFFFFF),
+                            color = Color(0xF5FFFFFF),
                             lineHeight = 19.sp
                         )
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Button(
+                LiquidGlassButton(
                     onClick = onTogglePill,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (pillRunning) SawtBrand.Obsidian else SawtBrand.White,
-                        contentColor = if (pillRunning) SawtBrand.White else SawtBrand.Vermilion
-                    ),
-                    shape = CircleShape,
+                    tintedDark = pillRunning,
+                    tintedVermilion = false,
                     modifier = Modifier.fillMaxWidth().height(50.dp)
                 ) {
                     Icon(
                         if (pillRunning) Icons.Rounded.StopCircle else Icons.Rounded.Mic,
                         contentDescription = null,
+                        tint = SawtBrand.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -592,15 +674,17 @@ private fun FlowHomeScreen(
                             if (isAr) "تشغيل الفقاعة العائمة الآن" else "Start Floating Buddy"
                         },
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.5.sp
+                        fontSize = 14.5.sp,
+                        color = SawtBrand.White
                     )
                 }
             }
         }
 
+        // Download Nano offline model card if not downloaded yet
         if (!modelReady) {
             item {
-                BrandCard(borderColor = SawtBrand.Vermilion) {
+                GlassPanelCard {
                     Text(
                         text = if (isAr) "حمّل النموذج الأوفلاين (335 MB)" else "Download Offline Model (335 MB)",
                         fontWeight = FontWeight.Bold,
@@ -614,7 +698,7 @@ private fun FlowHomeScreen(
                         else
                             "Cohere Transcribe 2.0 Nano runs 100% offline on-device for Arabic, English & 14 languages.",
                         fontSize = 12.5.sp,
-                        color = SawtBrand.Muted
+                        color = Color(0xFFD8CCC8)
                     )
                     Spacer(Modifier.height(12.dp))
                     if (dlState.activeModelId != null) {
@@ -622,31 +706,102 @@ private fun FlowHomeScreen(
                             progress = { dlState.percent / 100f },
                             modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
                             color = SawtBrand.Vermilion,
-                            trackColor = SawtBrand.SurfaceElevated
+                            trackColor = Color(0x33FFFFFF)
                         )
                         Spacer(Modifier.height(6.dp))
                         Text("${dlState.percent}%", fontSize = 12.sp, color = SawtBrand.White)
                     } else {
-                        Button(
+                        LiquidGlassButton(
                             onClick = onDownloadNano,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SawtBrand.Vermilion,
-                                contentColor = SawtBrand.White
-                            ),
-                            shape = CircleShape
+                            tintedVermilion = true
                         ) {
-                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Download, null, tint = Color.White, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "تحميل Nano الآن" else "Download Nano", fontWeight = FontWeight.Bold)
+                            Text(
+                                if (isAr) "تحميل Nano الآن" else "Download Nano",
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Magnetic 6-Slot Edge Dock Picker
+        // Live In-App Test Dictation Card (lets the user verify mic & Arabic/English transcription in 1 tap!)
+        if (modelReady && hasMic) {
+            item {
+                GlassPanelCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAr) "تجربة فورية للمايك والتفريغ" else "Quick In-App Voice Test",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.5.sp,
+                                color = Color.White
+                            )
+                            Text(
+                                text = if (testRecording) {
+                                    if (isAr) "جاري الاستماع... اضغط مرة ثانية للإنهاء" else "Listening... tap again to stop"
+                                } else if (testProcessing) {
+                                    if (isAr) "جاري التفريغ أوفلاين..." else "Transcribing offline..."
+                                } else {
+                                    if (isAr) "جرّب صوتك هنا مباشرة للتأكد من سرعة النموذج" else "Test your mic & offline engine right here"
+                                },
+                                fontSize = 12.sp,
+                                color = Color(0xFFD8CCC8)
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        LiquidGlassButton(
+                            onClick = onToggleTestRecord,
+                            tintedVermilion = !testRecording,
+                            tintedDark = testRecording,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                if (testRecording) Icons.Rounded.Check else Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (testRecording) {
+                                    if (isAr) "إنهاء ✓" else "Done ✓"
+                                } else {
+                                    if (isAr) "جرّب" else "Test"
+                                },
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                    if (!testResult.isNullOrBlank()) {
+                        Spacer(Modifier.height(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0x38000000))
+                                .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(14.dp))
+                                .padding(12.dp)
+                        ) {
+                            Text(testResult, color = Color.White, fontSize = 14.sp, lineHeight = 22.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Magnetic 6-Slot Edge Dock Picker inside Liquid Glass Card
         item {
-            BrandCard {
+            GlassPanelCard {
                 Text(
                     text = if (isAr) "موقع تثبيت الفقاعة على طرف الشاشة" else "Magnetic Edge Dock Slot",
                     fontSize = 14.5.sp,
@@ -660,7 +815,7 @@ private fun FlowHomeScreen(
                     else
                         "Snaps cleanly to one of 6 edge positions — never blocks the center of your screen.",
                     fontSize = 12.sp,
-                    color = SawtBrand.Muted
+                    color = Color(0xFFD8CCC8)
                 )
                 Spacer(Modifier.height(12.dp))
                 DockPositionPicker(selected = selectedDock, onSelect = onSelectDock)
@@ -682,7 +837,7 @@ private fun FlowHomeScreen(
             SetupRow(
                 icon = Icons.Rounded.Layers,
                 title = if (isAr) "2. الظهور فوق التطبيقات" else "2. Display Over Apps",
-                subtitle = if (isAr) "لإظهار الفقاعة العائمة فوق واتساب وكل التطبيقات" else "Displays bubble over all apps",
+                subtitle = if (isAr) "لإظهار الفقاعة الزجاجية فوق واتساب وكل التطبيقات" else "Displays glass bubble over all apps",
                 ready = hasOverlay,
                 actionLabel = if (isAr) "تفعيل" else "Enable",
                 onAction = onRequestOverlay
@@ -690,10 +845,7 @@ private fun FlowHomeScreen(
         }
 
         item {
-            BrandCard(
-                borderColor = if (hasAccessibility) SawtBrand.Vermilion else SawtBrand.Border,
-                contentPadding = PaddingValues(16.dp)
-            ) {
+            GlassPanelCard(contentPadding = PaddingValues(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -711,20 +863,20 @@ private fun FlowHomeScreen(
                         )
                         Column {
                             Text(
-                                text = if (isAr) "3. الكتابة المباشرة والتراجع (Undo)" else "3. Direct Auto-Insert & Undo",
+                                text = if (isAr) "3. الظهور التلقائي والكتابة المباشرة" else "3. Auto-Appear & Direct Insert",
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp,
                                 color = SawtBrand.White
                             )
                             Text(
                                 text = if (isAr)
-                                    if (hasAccessibility) "مفعّل — يكتب مباشرة داخل أي حقل كتابة ✓"
-                                    else "يكتب الكلام تلقائياً في شريط الكتابة (مثل Wispr Flow)"
+                                    if (hasAccessibility) "مفعّل — يظهر تلقائياً ويكتب مباشرة ✓"
+                                    else "يظهر الفقاعة تلقائياً عند فتح الكيبورد ويكتب الكلام فوراً"
                                 else
-                                    if (hasAccessibility) "Active — inserts text directly at cursor ✓"
-                                    else "Inserts dictated text directly into text boxes",
+                                    if (hasAccessibility) "Active — auto-appears & inserts directly ✓"
+                                    else "Auto-appears on text fields & inserts directly",
                                 fontSize = 12.sp,
-                                color = SawtBrand.Muted
+                                color = Color(0xFFD8CCC8)
                             )
                         }
                     }
@@ -741,7 +893,7 @@ private fun FlowHomeScreen(
                         else
                             "Samsung/Android 14+: Tap (A) -> 3 dots (⋮) -> \"Allow restricted settings\", then tap (B).",
                         fontSize = 11.5.sp,
-                        color = Color(0xFFD8CCC8),
+                        color = Color(0xFFE5D7D2),
                         lineHeight = 17.5.sp
                     )
                     Spacer(Modifier.height(10.dp))
@@ -749,11 +901,10 @@ private fun FlowHomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        LiquidGlassButton(
                             onClick = onOpenAppInfo,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, SawtBrand.Border),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 if (isAr) "أ. معلومات التطبيق" else "A. App Info",
@@ -763,24 +914,55 @@ private fun FlowHomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Button(
+                        LiquidGlassButton(
                             onClick = onRequestAccessibility,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SawtBrand.Vermilion,
-                                contentColor = SawtBrand.White
-                            ),
-                            shape = CircleShape,
-                            modifier = Modifier.weight(1f)
+                            tintedVermilion = true,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                         ) {
                             Text(
                                 if (isAr) "ب. تفعيل الوصول" else "B. Accessibility",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
+                                color = SawtBrand.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Only shown if CrashGuard captured an exception (easy troubleshooting!)
+        if (!lastErrorText.isNullOrBlank()) {
+            item {
+                GlassPanelCard(contentPadding = PaddingValues(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isAr) "سجل التشخيص الأخير" else "Last Diagnostic Log",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFFB09A)
+                        )
+                        Text(
+                            if (isAr) "مسح" else "Clear",
+                            fontSize = 12.sp,
+                            color = Color.White,
+                            modifier = Modifier.clickable { onClearError() }
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = lastErrorText.take(260),
+                        fontSize = 10.5.sp,
+                        color = Color(0xFFD8CCC8),
+                        lineHeight = 15.sp
+                    )
                 }
             }
         }
@@ -795,8 +977,8 @@ private fun DockPositionPicker(selected: DockSlot, onSelect: (DockSlot) -> Unit)
                 .fillMaxWidth()
                 .height(132.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(SawtBrand.Obsidian)
-                .border(1.dp, SawtBrand.Border, RoundedCornerShape(18.dp))
+                .background(Color(0x450A0706))
+                .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(18.dp))
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Column(
@@ -812,12 +994,12 @@ private fun DockPositionPicker(selected: DockSlot, onSelect: (DockSlot) -> Unit)
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(Icons.Rounded.Smartphone, null, tint = SawtBrand.Border, modifier = Modifier.size(28.dp))
+                Icon(Icons.Rounded.Smartphone, null, tint = Color(0x70FFFFFF), modifier = Modifier.size(28.dp))
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = selected.key.replace("_", " · ").uppercase(),
                     fontSize = 10.sp,
-                    color = SawtBrand.Muted,
+                    color = Color(0xFFD8CCC8),
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -841,8 +1023,8 @@ private fun DockSlotPill(active: Boolean, onClick: () -> Unit) {
             .width(42.dp)
             .height(28.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) SawtBrand.Vermilion else SawtBrand.SurfaceElevated)
-            .border(1.dp, if (active) SawtBrand.White else SawtBrand.Border, RoundedCornerShape(10.dp))
+            .background(if (active) SawtBrand.Vermilion else Color(0x28FFFFFF))
+            .border(1.dp, if (active) Color.White else Color(0x45FFFFFF), RoundedCornerShape(10.dp))
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
@@ -861,10 +1043,7 @@ private fun SetupRow(
     actionLabel: String,
     onAction: () -> Unit
 ) {
-    BrandCard(
-        borderColor = if (ready) Color(0x66FF421C) else SawtBrand.Border,
-        contentPadding = PaddingValues(14.dp)
-    ) {
+    GlassPanelCard(contentPadding = PaddingValues(14.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -875,26 +1054,22 @@ private fun SetupRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Icon(icon, null, tint = if (ready) SawtBrand.Vermilion else SawtBrand.Muted)
+                Icon(icon, null, tint = if (ready) SawtBrand.Vermilion else Color(0xFFE0D4D0))
                 Column {
                     Text(title, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = SawtBrand.White)
-                    Text(subtitle, fontSize = 12.sp, color = SawtBrand.Muted)
+                    Text(subtitle, fontSize = 12.sp, color = Color(0xFFD8CCC8))
                 }
             }
             Spacer(Modifier.width(8.dp))
             if (ready) {
                 Icon(Icons.Rounded.CheckCircle, null, tint = SawtBrand.Vermilion)
             } else {
-                Button(
+                LiquidGlassButton(
                     onClick = onAction,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SawtBrand.Vermilion,
-                        contentColor = SawtBrand.White
-                    ),
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    tintedVermilion = true,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
         }
@@ -911,8 +1086,8 @@ private fun VaultScreen(
     onDelete: (String) -> Unit
 ) {
     if (entries.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(bottom = 80.dp), contentAlignment = Alignment.Center) {
-            BrandCard(modifier = Modifier.padding(horizontal = 8.dp)) {
+        Box(modifier = Modifier.fillMaxSize().padding(bottom = 86.dp), contentAlignment = Alignment.Center) {
+            GlassPanelCard(modifier = Modifier.padding(horizontal = 8.dp)) {
                 Text(
                     text = if (isAr) "سجل الأمان فارغ حالياً" else "Safety Vault is empty",
                     fontWeight = FontWeight.Bold,
@@ -925,7 +1100,7 @@ private fun VaultScreen(
                         "كل جملة تتكلمها تُحفظ هنا تلقائياً مع ملف الصوت عشان ما يضيع كلامك أبداً."
                     else
                         "Every dictation and its audio clip are auto-saved here so you never lose a word.",
-                    color = SawtBrand.Muted,
+                    color = Color(0xFFD8CCC8),
                     fontSize = 13.sp,
                     lineHeight = 20.sp
                 )
@@ -936,10 +1111,10 @@ private fun VaultScreen(
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 112.dp)
+        contentPadding = PaddingValues(bottom = 118.dp)
     ) {
         items(entries, key = { it.id }) { item ->
-            BrandCard(contentPadding = PaddingValues(16.dp)) {
+            GlassPanelCard(contentPadding = PaddingValues(16.dp)) {
                 Text(item.text, fontSize = 15.sp, lineHeight = 24.sp, color = SawtBrand.White)
                 Spacer(Modifier.height(12.dp))
                 Row(
@@ -947,29 +1122,20 @@ private fun VaultScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
+                    LiquidGlassButton(
                         onClick = { onCopy(item.text) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SawtBrand.Vermilion,
-                            contentColor = SawtBrand.White
-                        ),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        tintedVermilion = true,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.ContentCopy, null, tint = Color.White, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text(if (isAr) "نسخ" else "Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(if (isAr) "نسخ" else "Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
-                    Button(
+                    LiquidGlassButton(
                         onClick = { onShare(item.text) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SawtBrand.SurfaceElevated,
-                            contentColor = SawtBrand.White
-                        ),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
                     ) {
-                        Text(if (isAr) "مشاركة" else "Share", fontSize = 12.sp)
+                        Text(if (isAr) "مشاركة" else "Share", fontSize = 12.sp, color = Color.White)
                     }
                     if (item.audioPath != null) {
                         IconButton(onClick = { onRetranscribe(item) }) {
@@ -978,7 +1144,7 @@ private fun VaultScreen(
                     }
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { onDelete(item.id) }) {
-                        Icon(Icons.Rounded.DeleteOutline, null, tint = SawtBrand.Muted)
+                        Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFD0C2BE))
                     }
                 }
             }
@@ -1009,32 +1175,43 @@ private fun ModelsAndSettingsScreen(
     val context = LocalContext.current
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 112.dp)
+        contentPadding = PaddingValues(bottom = 118.dp)
     ) {
         items(ModelManager.catalog) { spec ->
             val downloaded = remember(spec.id, dlState, refreshTick) {
                 ModelManager.isDownloaded(context, spec.id)
             }
             val isActive = downloaded && activeModel == spec.id
-            BrandCard(borderColor = if (isActive) SawtBrand.Vermilion else SawtBrand.Border) {
+            GlassPanelCard(tintedVermilion = isActive) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(if (isAr) spec.nameAr else spec.nameEn, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = SawtBrand.White)
-                    Text("${spec.sizeMb} MB", fontSize = 12.sp, color = SawtBrand.Vermilion, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (isAr) spec.nameAr else spec.nameEn,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        color = SawtBrand.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        "${spec.sizeMb} MB",
+                        fontSize = 12.sp,
+                        color = if (isActive) Color.White else Color(0xFFFFA58F),
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(if (isAr) spec.descAr else spec.descEn, fontSize = 12.5.sp, color = SawtBrand.Muted)
+                Text(if (isAr) spec.descAr else spec.descEn, fontSize = 12.5.sp, color = Color(0xFFE5D7D2))
                 Spacer(Modifier.height(12.dp))
 
                 if (dlState.activeModelId == spec.id) {
                     LinearProgressIndicator(
                         progress = { dlState.percent / 100f },
                         modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
-                        color = SawtBrand.Vermilion,
-                        trackColor = SawtBrand.SurfaceElevated
+                        color = Color.White,
+                        trackColor = Color(0x38FFFFFF)
                     )
                     Spacer(Modifier.height(6.dp))
                     Text("${dlState.percent}%", fontSize = 12.sp, color = SawtBrand.White)
@@ -1044,42 +1221,41 @@ private fun ModelsAndSettingsScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(SawtBrand.VermilionSoft)
-                                    .border(1.dp, SawtBrand.Vermilion, CircleShape)
+                                    .background(Color(0x33FFFFFF))
+                                    .border(1.dp, Color(0x88FFFFFF), CircleShape)
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                             ) {
                                 Text(
                                     if (isAr) "نشط وجاهز ✓" else "Active & Ready ✓",
-                                    color = SawtBrand.Vermilion,
+                                    color = Color.White,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         } else if (downloaded) {
-                            Button(
+                            LiquidGlassButton(
                                 onClick = { onActivate(spec.id) },
-                                colors = ButtonDefaults.buttonColors(containerColor = SawtBrand.White, contentColor = SawtBrand.Obsidian),
-                                shape = CircleShape
+                                tintedVermilion = true,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                             ) {
-                                Text(if (isAr) "تفعيل" else "Use", fontWeight = FontWeight.Bold)
+                                Text(if (isAr) "تفعيل" else "Use", fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         } else {
-                            Button(
+                            LiquidGlassButton(
                                 onClick = { onDownload(spec.id) },
                                 enabled = dlState.activeModelId == null,
-                                colors = ButtonDefaults.buttonColors(containerColor = SawtBrand.Vermilion, contentColor = SawtBrand.White),
-                                shape = CircleShape
+                                tintedVermilion = true,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
                             ) {
-                                Text(if (isAr) "تحميل النموذج" else "Download", fontWeight = FontWeight.Bold)
+                                Text(if (isAr) "تحميل النموذج" else "Download", fontWeight = FontWeight.Bold, color = Color.White)
                             }
                         }
                         if (downloaded) {
-                            OutlinedButton(
+                            LiquidGlassButton(
                                 onClick = { onDeleteModel(spec.id) },
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, SawtBrand.Border)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp)
                             ) {
-                                Text(if (isAr) "حذف" else "Delete", color = SawtBrand.Muted)
+                                Text(if (isAr) "حذف" else "Delete", color = Color(0xFFE5D7D2))
                             }
                         }
                     }
@@ -1088,7 +1264,7 @@ private fun ModelsAndSettingsScreen(
         }
 
         item {
-            BrandCard {
+            GlassPanelCard {
                 Text(
                     if (isAr) "تفضيلات الإملاء والصوت" else "Dictation & Audio Feedback",
                     fontWeight = FontWeight.Bold,
@@ -1099,20 +1275,12 @@ private fun ModelsAndSettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("auto" to (if (isAr) "تلقائي 14 لغة" else "Auto 14"), "ar" to "العربية", "en" to "EN").forEach { (code, lbl) ->
                         val sel = language == code
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (sel) SawtBrand.Vermilion else SawtBrand.SurfaceElevated)
-                                .border(1.dp, if (sel) SawtBrand.Vermilion else SawtBrand.Border, CircleShape)
-                                .clickable { onLanguageChange(code) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        LiquidGlassButton(
+                            onClick = { onLanguageChange(code) },
+                            tintedVermilion = sel,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text(
-                                lbl,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = SawtBrand.White
-                            )
+                            Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         }
                     }
                 }
@@ -1149,7 +1317,7 @@ private fun SettingToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1159,15 +1327,9 @@ private fun SettingToggleRow(
             color = SawtBrand.White,
             modifier = Modifier.weight(1f).padding(end = 10.dp)
         )
-        Switch(
+        LiquidGlassSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = SawtBrand.White,
-                checkedTrackColor = SawtBrand.Vermilion,
-                uncheckedThumbColor = SawtBrand.Muted,
-                uncheckedTrackColor = SawtBrand.SurfaceElevated
-            )
+            onCheckedChange = onCheckedChange
         )
     }
 }
