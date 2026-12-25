@@ -20,6 +20,7 @@ import kotlin.math.sqrt
  */
 class AudioRecorder16k {
     private val isRecording = AtomicBoolean(false)
+    private val lifecycleLock = Any()
     private var thread: Thread? = null
     private val samplesLock = Any()
     private val pcm16List = ArrayList<Short>(16_000 * 10)
@@ -35,7 +36,7 @@ class AudioRecorder16k {
     fun start(
         onLevel: (Float, Double) -> Unit,
         onError: ((String) -> Unit)? = null
-    ): Boolean {
+    ): Boolean = synchronized(lifecycleLock) {
         if (isRecording.get()) return true
         lastError = null
 
@@ -159,7 +160,7 @@ class AudioRecorder16k {
         return true
     }
 
-    fun stop(): Pair<FloatArray, ShortArray> {
+    fun stop(): Pair<FloatArray, ShortArray> = synchronized(lifecycleLock) {
         isRecording.set(false)
         try {
             thread?.join(1500)
@@ -167,7 +168,7 @@ class AudioRecorder16k {
         thread = null
         val shorts = synchronized(samplesLock) { pcm16List.toShortArray() }
         val floats = FloatArray(shorts.size) { i -> shorts[i] / 32768f }
-        return floats to shorts
+        floats to shorts
     }
 
     fun cancelAsync() {
@@ -175,7 +176,7 @@ class AudioRecorder16k {
         synchronized(samplesLock) { pcm16List.clear() }
     }
 
-    fun cancel() {
+    fun cancel() = synchronized(lifecycleLock) {
         isRecording.set(false)
         try {
             thread?.join(1000)

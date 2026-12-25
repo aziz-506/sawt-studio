@@ -67,4 +67,13 @@ object SawtNativeEngine {
             Result.failure(t)
         }
     }
+
+    fun closeModel() {
+        loadedModelId = null
+        if (nativeLibLoaded) {
+            try {
+                nativeClose()
+            } catch (_: Throwable) {}
+        }
+    }
 }

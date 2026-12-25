@@ -23,6 +23,7 @@ if(EXISTS "${TRANSCRIBE_LIB_A}" AND EXISTS "${TRANSCRIBE_INCLUDE_DIR}/transcribe
     add_library(sawt_jni SHARED sawt_jni.cpp)
     target_compile_definitions(sawt_jni PRIVATE SAWT_HAS_TRANSCRIBE_CPP=1)
     target_include_directories(sawt_jni PRIVATE "${TRANSCRIBE_INCLUDE_DIR}")
+    target_link_options(sawt_jni PRIVATE "-Wl,-z,max-page-size=16384")
     target_link_libraries(
         sawt_jni
         "${TRANSCRIBE_LIB_A}"
@@ -33,5 +34,6 @@ else()
     message(WARNING "transcribe.cpp ARM64 static libs not found at ${TRANSCRIBE_PREBUILT_DIR}; building JNI bridge without native static link.")
     add_library(sawt_jni SHARED sawt_jni.cpp)
     target_compile_definitions(sawt_jni PRIVATE SAWT_HAS_TRANSCRIBE_CPP=0)
+    target_link_options(sawt_jni PRIVATE "-Wl,-z,max-page-size=16384")
     target_link_libraries(sawt_jni ${log-lib})
 endif()

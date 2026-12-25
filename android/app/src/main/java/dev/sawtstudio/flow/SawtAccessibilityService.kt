@@ -250,7 +250,14 @@ class SawtAccessibilityService : AccessibilityService() {
 
     private fun inspectInputAndKeyboardState() {
         val dm = resources.displayMetrics
-        val screenHeightPx = dm.heightPixels.coerceAtLeast(1)
+        var screenHeightPx = dm.heightPixels.coerceAtLeast(1)
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                val wm = getSystemService(android.view.WindowManager::class.java)
+                val h = wm?.currentWindowMetrics?.bounds?.height() ?: 0
+                if (h > 0) screenHeightPx = h
+            } catch (_: Throwable) {}
+        }
         val density = dm.density
 
         val winList = try { windows } catch (_: Throwable) { emptyList() }

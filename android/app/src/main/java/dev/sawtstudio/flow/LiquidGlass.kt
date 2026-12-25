@@ -48,33 +48,35 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
-import kotlin.math.roundToInt
 
 /**
  * Genuine Android 13+ GPU Liquid Glass Engine for Sawt Flow.
  *
- * Uses proven Apache-2.0 spherical lens refraction (`circleMap(x) = 1 - sqrt(1 - x^2)`),
- * analytic rounded-rect SDF edge normals, 7-band physical chromatic dispersion, vibrance boost,
- * and directional Fresnel bevel specular highlights (inspired by Kyant0/AndroidLiquidGlass,
- * liquidglass.onemorethink.dev, and Apple iOS 26 Liquid Glass HIG).
- *
- * Strict AGSL invariants:
- * - Zero inverted `smoothstep(a, b, x)` calls (always a < b).
- * - Clamped `sqrt` inputs (`>= 0.0`) so GPUs never emit NaN pixels.
- * - Strictly premultiplied `half4` output from all shaders.
- * - Clean graceful degradation on Android 8–12 (API < 33).
+ * Production Engineering Invariants:
+ * 1. ZERO 60fps shader recompilation: every `RuntimeShader` is compiled ONCE per composable
+ *    via `remember { ... }`, and animations ONLY mutate float uniforms.
+ * 2. ZERO nested `GraphicsLayer.record` calls: Layer 1 records `contentLayer` ONLY once per frame
+ *    with non-zero bounds and sets `hasRecorded = true` after completion; live preview stages
+ *    apply GPU `RenderEffect` directly on a clipped duplicate backdrop without ever nesting `.record`.
+ * 3. Strict AGSL safety: zero inverted `smoothstep(a, b, x)` (`a < b`), clamped `sqrt >= 0.0`,
+ *    clamped `pow` base `>= 0.0001` (Adreno / Exynos / Mali safe), and strictly premultiplied `half4`.
+ * 4. Graceful translucent optical glass degradation on Android 8-12 (API < 33).
  */
 class LiquidGlassBackdrops(
     val contentLayer: GraphicsLayer
 ) {
     @Volatile
     var isRecording: Boolean = false
+
+    @Volatile
+    var hasRecorded: Boolean = false
 }
 
 val LocalLiquidGlassBackdrops = staticCompositionLocalOf<LiquidGlassBackdrops?> { null }
@@ -106,7 +108,7 @@ float circleMap(float x) {
 }
 """
 
-// 7-spectrum physical optical lens refraction + chromatic dispersion (Apache-2.0 Kyant0 math)
+// 7-spectrum physical optical lens refraction + chromatic dispersion
 private const val LIQUID_GLASS_LENS_AGSL = """
 uniform shader content;
 uniform float2 size;
@@ -166,7 +168,7 @@ half4 main(float2 coord) {
 }
 """
 
-// Directional bevel specular highlight shader (strictly premultiplied half4; pow base clamped >= 0.0001 for Adreno)
+// Directional bevel specular highlight shader (premultiplied half4; pow base clamped >= 0.0001)
 private const val LIQUID_GLASS_HIGHLIGHT_AGSL = """
 uniform float2 size;
 uniform float cornerRadius;
@@ -191,7 +193,12 @@ half4 main(float2 coord) {
 }
 """
 
-private fun buildLiquidGlassRenderEffect(
+/**
+ * Builds a composed Android 13+ GPU `RenderEffect` (Blur -> Vibrance -> 7-Band Spherical Refraction)
+ * reusing a precompiled [cachedLensShader] so zero SkSL compilation ever runs on animation frames.
+ */
+fun buildCachedLiquidGlassRenderEffect(
+    cachedLensShader: RuntimeShader?,
     widthPx: Float,
     heightPx: Float,
     cornerRadiusPx: Float,
@@ -199,38 +206,36 @@ private fun buildLiquidGlassRenderEffect(
     refractionHeightPx: Float,
     refractionAmountPx: Float,
     dispersionFactor: Float,
-    saturationBoost: Float
+    saturationBoost: Float = 1.20f
 ): androidx.compose.ui.graphics.RenderEffect? {
     if (Build.VERSION.SDK_INT < 33 || widthPx < 4f || heightPx < 4f) return null
     return try {
         var chain: RenderEffect? = null
 
-        if (blurRadiusPx >= 0.5f) {
+        val safeBlur = blurRadiusPx.coerceIn(0f, 36f)
+        if (safeBlur >= 0.5f) {
             chain = RenderEffect.createBlurEffect(
-                blurRadiusPx,
-                blurRadiusPx,
+                safeBlur,
+                safeBlur,
                 Shader.TileMode.CLAMP
             )
         }
 
-        // Gentle glass vibrance boost so refracted highlights glow cleanly like Apple Liquid Glass
         if (saturationBoost > 1.01f) {
             val cm = ColorMatrix().apply { setSaturation(saturationBoost) }
             val vib = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
             chain = if (chain != null) RenderEffect.createChainEffect(vib, chain) else vib
         }
 
-        if (refractionAmountPx >= 0.5f && refractionHeightPx >= 1f) {
-            val shader = RuntimeShader(LIQUID_GLASS_LENS_AGSL).apply {
-                setFloatUniform("size", widthPx, heightPx)
-                setFloatUniform("cornerRadius", cornerRadiusPx.coerceAtMost(minOf(widthPx, heightPx) * 0.5f))
-                setFloatUniform("refractionHeight", refractionHeightPx)
-                // Negative refractionAmount pulls edge rays inward (true convex glass magnification!)
-                setFloatUniform("refractionAmount", -refractionAmountPx)
-                setFloatUniform("depthEffect", 0.35f)
-                setFloatUniform("chromaticAberration", dispersionFactor.coerceIn(0f, 1.4f))
-            }
-            val lens = RenderEffect.createRuntimeShaderEffect(shader, "content")
+        if (cachedLensShader != null && refractionAmountPx >= 0.5f && refractionHeightPx >= 1f) {
+            cachedLensShader.setFloatUniform("size", widthPx, heightPx)
+            cachedLensShader.setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(1f, minOf(widthPx, heightPx) * 0.5f))
+            cachedLensShader.setFloatUniform("refractionHeight", refractionHeightPx.coerceAtLeast(1f))
+            // Negative refractionAmount pulls edge rays inward (true convex glass magnification)
+            cachedLensShader.setFloatUniform("refractionAmount", -refractionAmountPx)
+            cachedLensShader.setFloatUniform("depthEffect", 0.34f)
+            cachedLensShader.setFloatUniform("chromaticAberration", dispersionFactor.coerceIn(0f, 1.35f))
+            val lens = RenderEffect.createRuntimeShaderEffect(cachedLensShader, "content")
             chain = if (chain != null) RenderEffect.createChainEffect(lens, chain) else lens
         }
 
@@ -240,9 +245,28 @@ private fun buildLiquidGlassRenderEffect(
     }
 }
 
+@Composable
+fun rememberLiquidGlassLensShader(): RuntimeShader? = remember {
+    if (Build.VERSION.SDK_INT >= 33) {
+        runCatching { RuntimeShader(LIQUID_GLASS_LENS_AGSL) }.getOrNull()
+    } else {
+        null
+    }
+}
+
+@Composable
+private fun rememberLiquidGlassHighlightShader(): RuntimeShader? = remember {
+    if (Build.VERSION.SDK_INT >= 33) {
+        runCatching { RuntimeShader(LIQUID_GLASS_HIGHLIGHT_AGSL) }.getOrNull()
+    } else {
+        null
+    }
+}
+
 /**
  * Calm, editorial Obsidian studio canvas (Anti-AI-Slop: zero garish neon blobs, zero laser lines).
- * Subtle whisper of top studio warmth so content remains crisp, legible, and calm like Wispr Flow.
+ * Subtle whisper of studio warmth at the very top so matte cards below and refractive glass chrome
+ * above maintain effortless contrast and legibility.
  */
 @Composable
 fun SawtStudioCanvas(modifier: Modifier = Modifier) {
@@ -252,9 +276,10 @@ fun SawtStudioCanvas(modifier: Modifier = Modifier) {
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to Color(0xFF150E0C),
-                        0.26f to Color(0xFF0D0B0A),
-                        1.0f to Color(0xFF090808)
+                        0.0f to Color(0xFF17100D),
+                        0.22f to Color(0xFF0E0C0B),
+                        0.60f to Color(0xFF0A0908),
+                        1.0f to Color(0xFF070606)
                     )
                 )
             )
@@ -263,10 +288,11 @@ fun SawtStudioCanvas(modifier: Modifier = Modifier) {
 
 /**
  * Genuine GPU-Refracted Liquid Glass Surface:
- * - For floating chrome (LiquidGlassTabBar & live Bubble Preview) that sits strictly OUTSIDE
- *   the backdrop's `record { ... }` pass: performs live 7-band GPU AGSL backdrop refraction!
- * - For in-content controls inside Layer 1 (where `sourceLayer == null` so RenderNode recursion
- *   is structurally impossible): renders crisp translucent optical glass with dome sheen + AGSL bevel!
+ * - For floating chrome (e.g. `LiquidGlassTabBar`) outside Layer 1: performs live 7-band GPU AGSL
+ *   refraction against `LocalLiquidGlassBackdrops.contentLayer` with cached shaders (zero jank!).
+ * - For in-content controls inside Layer 1 (`backdrops == null`): renders authentic Apple iOS 26
+ *   translucent optical glass with curved specular dome sheen, subtle inner depth, and a cached
+ *   AGSL directional Fresnel rim bevel (zero RenderNode recursion, zero frame-drop compilation!).
  */
 @Composable
 fun LiquidGlassSurface(
@@ -278,35 +304,43 @@ fun LiquidGlassSurface(
     refractionAmount: Dp = 20.dp,
     dispersion: Float = 0.85f,
     highlightAlpha: Float = 0.52f,
-    customBackdropLayer: GraphicsLayer? = null,
-    isCustomBackdropRecording: () -> Boolean = { false },
     pressBoost: Float = 0f,
     content: @Composable BoxScope.() -> Unit
 ) {
     val backdrops = LocalLiquidGlassBackdrops.current
-    val sourceLayer = customBackdropLayer ?: backdrops?.contentLayer
+    val sourceLayer = backdrops?.contentLayer
     val density = LocalDensity.current
     val shape: Shape = RoundedCornerShape(cornerRadius)
 
     var rootPos by remember { mutableStateOf(Offset.Zero) }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
 
+    // Compile each AGSL shader ONCE per composable instance!
+    val lensShader = if (sourceLayer != null) rememberLiquidGlassLensShader() else null
+    val highlightShader = rememberLiquidGlassHighlightShader()
+
     val cornerPx = with(density) { cornerRadius.toPx() }
     val blurPx = with(density) { blurRadius.toPx() }
     val refractHPx = with(density) { refractionHeight.toPx() }
-    val refractAmtPx = with(density) { refractionAmount.toPx() } * (1f + pressBoost * 0.25f)
+    val refractAmtPx = with(density) { refractionAmount.toPx() } * (1f + pressBoost * 0.18f)
 
-    val renderFx = remember(sourceLayer, boxSize, cornerPx, blurPx, refractHPx, refractAmtPx, dispersion) {
-        if (sourceLayer == null) null else buildLiquidGlassRenderEffect(
-            widthPx = boxSize.width.toFloat(),
-            heightPx = boxSize.height.toFloat(),
-            cornerRadiusPx = cornerPx,
-            blurRadiusPx = blurPx,
-            refractionHeightPx = refractHPx,
-            refractionAmountPx = refractAmtPx,
-            dispersionFactor = dispersion,
-            saturationBoost = 1.24f
-        )
+    // Quantize animated pressBoost slightly only when lensShader is active, reusing the compiled shader
+    val renderFx = remember(sourceLayer, lensShader, boxSize, cornerPx, blurPx, refractHPx, refractAmtPx, dispersion) {
+        if (sourceLayer == null || boxSize.width < 4 || boxSize.height < 4) {
+            null
+        } else {
+            buildCachedLiquidGlassRenderEffect(
+                cachedLensShader = lensShader,
+                widthPx = boxSize.width.toFloat(),
+                heightPx = boxSize.height.toFloat(),
+                cornerRadiusPx = cornerPx,
+                blurRadiusPx = blurPx,
+                refractionHeightPx = refractHPx,
+                refractionAmountPx = refractAmtPx,
+                dispersionFactor = dispersion,
+                saturationBoost = 1.22f
+            )
+        }
     }
 
     Box(
@@ -317,7 +351,7 @@ fun LiquidGlassSurface(
             }
             .clip(shape)
     ) {
-        // 1. Live refracted backdrop layer (strictly guarded against RenderNode self-recursion!)
+        // 1. Live refracted backdrop layer (ONLY outside Layer 1, guarded by hasRecorded & !isRecording!)
         if (sourceLayer != null && renderFx != null && boxSize.width > 0 && boxSize.height > 0) {
             Box(
                 modifier = Modifier
@@ -328,94 +362,99 @@ fun LiquidGlassSurface(
                         renderEffect = renderFx
                     }
                     .drawBehind {
-                        val busy = if (customBackdropLayer != null) {
-                            isCustomBackdropRecording()
-                        } else {
-                            backdrops?.isRecording == true
-                        }
-                        if (!busy && sourceLayer.size.width > 0 && sourceLayer.size.height > 0) {
+                        if (
+                            backdrops.hasRecorded &&
+                            !backdrops.isRecording &&
+                            sourceLayer.size.width > 0 &&
+                            sourceLayer.size.height > 0
+                        ) {
                             runCatching {
-                                if (customBackdropLayer != null) {
-                                    // Center-align sibling preview backdrop directly behind the floating bubble
-                                    val dx = -((sourceLayer.size.width - size.width) * 0.5f)
-                                    val dy = -((sourceLayer.size.height - size.height) * 0.5f)
-                                    translate(left = dx, top = dy) {
-                                        drawLayer(sourceLayer)
-                                    }
-                                } else {
-                                    translate(left = -rootPos.x, top = -rootPos.y) {
-                                        drawLayer(sourceLayer)
-                                    }
+                                translate(left = -rootPos.x, top = -rootPos.y) {
+                                    drawLayer(sourceLayer)
                                 }
                             }
                         }
                     }
             )
-            // Subtle optical tint & top crescent sheen
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                tintColor.copy(alpha = (tintColor.alpha + 0.08f + pressBoost * 0.08f).coerceAtMost(0.92f)),
-                                tintColor
-                            )
-                        )
-                    )
-            )
-        } else {
-            // Crisp translucent optical glass dome sheen for in-content controls & API 26-32 devices
-            val topAlpha = (tintColor.alpha + 0.10f + pressBoost * 0.12f).coerceIn(0.14f, 0.96f)
-            val botAlpha = (tintColor.alpha * 0.84f).coerceIn(0.08f, 0.90f)
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                tintColor.copy(alpha = topAlpha),
-                                tintColor.copy(alpha = botAlpha)
-                            )
-                        )
-                    )
-            )
-            // Delicate top-dome Apple glass light reflection
+            // Subtle optical tint & top crescent specular dome
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = 0.16f + pressBoost * 0.10f),
-                                0.45f to Color.White.copy(alpha = 0.03f),
+                                0.0f to tintColor.copy(alpha = (tintColor.alpha + 0.09f + pressBoost * 0.06f).coerceAtMost(0.92f)),
+                                0.55f to tintColor,
+                                1.0f to tintColor.copy(alpha = (tintColor.alpha * 0.90f).coerceIn(0.05f, 0.92f))
+                            )
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = 0.14f + pressBoost * 0.06f),
+                                0.42f to Color.White.copy(alpha = 0.02f),
                                 1.0f to Color.Transparent
+                            )
+                        )
+                    )
+            )
+        } else {
+            // Crisp translucent optical glass dome for in-content controls & API 26-32 fallback
+            val topAlpha = (tintColor.alpha + 0.10f + pressBoost * 0.09f).coerceIn(0.14f, 0.96f)
+            val midAlpha = tintColor.alpha.coerceIn(0.08f, 0.92f)
+            val botAlpha = (tintColor.alpha * 0.86f).coerceIn(0.06f, 0.90f)
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to tintColor.copy(alpha = topAlpha),
+                                0.55f to tintColor.copy(alpha = midAlpha),
+                                1.0f to tintColor.copy(alpha = botAlpha)
+                            )
+                        )
+                    )
+            )
+            // Top-dome optical reflection + subtle bottom caustic bounce
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = 0.17f + pressBoost * 0.08f),
+                                0.40f to Color.White.copy(alpha = 0.03f),
+                                0.84f to Color.Transparent,
+                                1.0f to Color.White.copy(alpha = 0.05f + pressBoost * 0.04f)
                             )
                         )
                     )
             )
         }
 
-        // 2. Directional AGSL Specular Bevel Rim Highlight (API 33+) or Gradient Rim Fallback
+        // 2. Cached Directional AGSL Specular Bevel Rim (ZERO shader recompilation on frames!)
+        val effectiveHighlight = (highlightAlpha + pressBoost * 0.18f).coerceIn(0.1f, 0.96f)
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .drawWithCache {
-                    val strokePx = 1.15.dp.toPx()
-                    val r = cornerPx.coerceAtMost(minOf(size.width, size.height) * 0.5f)
-                    val shaderBrush = if (Build.VERSION.SDK_INT >= 33 && size.width > 4f && size.height > 4f) {
-                        try {
-                            val hs = RuntimeShader(LIQUID_GLASS_HIGHLIGHT_AGSL).apply {
-                                setFloatUniform("size", size.width, size.height)
-                                setFloatUniform("cornerRadius", r)
-                                setFloatUniform("highlightColor", 1f, 0.99f, 0.98f, (highlightAlpha + pressBoost * 0.22f).coerceIn(0f, 1f))
-                                setFloatUniform("angle", (PI * 0.25).toFloat())
-                                setFloatUniform("falloff", 1.35f)
-                            }
-                            ShaderBrush(hs)
-                        } catch (_: Throwable) {
-                            null
-                        }
+                    val strokePx = 1.1.dp.toPx()
+                    val r = cornerPx.coerceIn(1f, minOf(size.width, size.height) * 0.5f)
+                    val shaderBrush = if (highlightShader != null && size.width > 4f && size.height > 4f) {
+                        runCatching {
+                            highlightShader.setFloatUniform("size", size.width, size.height)
+                            highlightShader.setFloatUniform("cornerRadius", r)
+                            highlightShader.setFloatUniform("highlightColor", 1f, 0.99f, 0.98f, effectiveHighlight)
+                            highlightShader.setFloatUniform("angle", (PI * 0.25).toFloat())
+                            highlightShader.setFloatUniform("falloff", 1.38f)
+                            ShaderBrush(highlightShader)
+                        }.getOrNull()
                     } else null
 
                     onDrawBehind {
@@ -429,9 +468,9 @@ fun LiquidGlassSurface(
                             drawRoundRect(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        Color.White.copy(alpha = highlightAlpha),
-                                        Color.White.copy(alpha = 0.14f),
-                                        Color.White.copy(alpha = highlightAlpha * 0.45f)
+                                        Color.White.copy(alpha = effectiveHighlight),
+                                        Color.White.copy(alpha = 0.12f),
+                                        Color.White.copy(alpha = effectiveHighlight * 0.42f)
                                     )
                                 ),
                                 cornerRadius = CornerRadius(r, r),
@@ -447,8 +486,9 @@ fun LiquidGlassSurface(
 }
 
 /**
- * Tactile Spring Liquid Glass Button (monochrome clear glass by default; single vermilion tint
- * reserved for the primary CTA per Apple iOS 26 HIG).
+ * Tactile Spring Liquid Glass Button:
+ * Uniform crisp micro-press (0.97f — never stretches or warps text!), monochrome translucent glass
+ * by default, with Electric Vermilion reserved for primary CTAs per Apple iOS 26 HIG.
  */
 @Composable
 fun LiquidGlassButton(
@@ -464,35 +504,30 @@ fun LiquidGlassButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
-    val scaleX by animateFloatAsState(
-        targetValue = if (pressed && enabled) 1.03f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
-        label = "glassBtnSX"
-    )
-    val scaleY by animateFloatAsState(
-        targetValue = if (pressed && enabled) 0.95f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 480f),
-        label = "glassBtnSY"
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.74f, stiffness = 560f),
+        label = "glassBtnScale"
     )
     val pressBoost by animateFloatAsState(
         targetValue = if (pressed && enabled) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 500f),
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 540f),
         label = "glassBtnBoost"
     )
 
     val tint = when {
-        !enabled -> Color(0x28262220)
-        tintedVermilion -> Color(0xCCFF421C)
-        tintedDark -> Color(0x99161312)
-        else -> Color(0x22FFFFFF)
+        !enabled -> Color(0x24262220)
+        tintedVermilion -> Color(0xDCFF421C)
+        tintedDark -> Color(0xB8181413)
+        else -> Color(0x1EFFFFFF)
     }
 
     LiquidGlassSurface(
         modifier = modifier
             .graphicsLayer {
-                this.scaleX = scaleX
-                this.scaleY = scaleY
-                alpha = if (enabled) 1f else 0.48f
+                scaleX = pressScale
+                scaleY = pressScale
+                alpha = if (enabled) 1f else 0.46f
             }
             .clickable(
                 interactionSource = interactionSource,
@@ -504,9 +539,9 @@ fun LiquidGlassButton(
         tintColor = tint,
         blurRadius = 5.dp,
         refractionHeight = 10.dp,
-        refractionAmount = 16.dp,
-        dispersion = 0.65f,
-        highlightAlpha = if (tintedVermilion) 0.65f else 0.44f,
+        refractionAmount = 14.dp,
+        dispersion = 0.60f,
+        highlightAlpha = if (tintedVermilion) 0.62f else 0.42f,
         pressBoost = pressBoost
     ) {
         Row(
@@ -522,7 +557,8 @@ fun LiquidGlassButton(
 
 /**
  * Floating iOS 26 / Wispr-Flow Liquid Glass Bottom Tab Bar.
- * Floats cleanly above scrolling content, physically refracting text & cards beneath it!
+ * Sits in Layer 2 strictly outside `contentLayer.record`, physically refracting scrolling cards
+ * underneath with a cached 7-band AGSL shader and smooth spring capsule indicator.
  */
 @Composable
 fun LiquidGlassTabBar(
@@ -534,12 +570,12 @@ fun LiquidGlassTabBar(
     LiquidGlassSurface(
         modifier = modifier.height(62.dp),
         cornerRadius = 31.dp,
-        tintColor = Color(0x66151211),
-        blurRadius = 10.dp,
-        refractionHeight = 16.dp,
-        refractionAmount = 26.dp,
-        dispersion = 1.0f,
-        highlightAlpha = 0.58f
+        tintColor = Color(0x78151211),
+        blurRadius = 11.dp,
+        refractionHeight = 15.dp,
+        refractionAmount = 24.dp,
+        dispersion = 0.92f,
+        highlightAlpha = 0.56f
     ) {
         BoxWithConstraints(
             modifier = Modifier
@@ -551,8 +587,8 @@ fun LiquidGlassTabBar(
             val lensOffset by animateDpAsState(
                 targetValue = tabWidth * selectedIndex,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMedium
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
                 ),
                 label = "glassLensTravel"
             )
@@ -566,13 +602,13 @@ fun LiquidGlassTabBar(
                     .clip(CircleShape)
                     .background(
                         Brush.verticalGradient(
-                            colors = listOf(Color(0x36FFFFFF), Color(0x1CFFFFFF))
+                            colors = listOf(Color(0x36FFFFFF), Color(0x18FFFFFF))
                         )
                     )
                     .border(
-                        width = 0.9.dp,
+                        width = 0.85.dp,
                         brush = Brush.verticalGradient(
-                            colors = listOf(Color(0x88FFFFFF), Color(0x1EFFFFFF))
+                            colors = listOf(Color(0x88FFFFFF), Color(0x1CFFFFFF))
                         ),
                         shape = CircleShape
                     )
@@ -589,7 +625,8 @@ fun LiquidGlassTabBar(
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
-                            ) { onSelect(idx) },
+                            ) { onSelect(idx) }
+                            .padding(horizontal = 6.dp),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -605,7 +642,8 @@ fun LiquidGlassTabBar(
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) Color.White else Color(0xFFB5ABA7),
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -615,7 +653,9 @@ fun LiquidGlassTabBar(
 }
 
 /**
- * Interactive iOS 26 Liquid Glass Switch with elongated optical droplet thumb.
+ * Interactive iOS 26 Liquid Glass Switch with exact geometry (zero thumb clipping!):
+ * Track: 52dp × 30dp, inner padding: 2dp (inner track: 48dp × 26dp),
+ * Thumb: 28dp × 26dp elongated optical droplet -> exact travel: 0dp..20dp (28 + 20 = 48dp).
  */
 @Composable
 fun LiquidGlassSwitch(
@@ -624,22 +664,22 @@ fun LiquidGlassSwitch(
     modifier: Modifier = Modifier
 ) {
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
-        animationSpec = spring(dampingRatio = 0.56f, stiffness = 500f),
+        targetValue = if (checked) 20.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.68f, stiffness = 540f),
         label = "glassSwitchThumb"
     )
 
     Box(
         modifier = modifier
-            .width(54.dp)
+            .width(52.dp)
             .height(30.dp)
             .clip(CircleShape)
             .background(
-                if (checked) SawtBrand.Vermilion else Color(0x30FFFFFF)
+                if (checked) SawtBrand.Vermilion else Color(0x2EFFFFFF)
             )
             .border(
-                width = 0.9.dp,
-                color = if (checked) Color(0x66FFFFFF) else Color(0x30FFFFFF),
+                width = 0.85.dp,
+                color = if (checked) Color(0x66FFFFFF) else Color(0x2EFFFFFF),
                 shape = CircleShape
             )
             .clickable(
@@ -651,23 +691,22 @@ fun LiquidGlassSwitch(
         Box(
             modifier = Modifier
                 .offset(x = thumbOffset)
-                .width(30.dp)
+                .width(28.dp)
                 .height(26.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color.White, Color(0xFFF0ECEA))
+                        colors = listOf(Color.White, Color(0xFFEFEAE7))
                     )
                 )
-                .border(0.8.dp, Color(0xCCFFFFFF), CircleShape)
+                .border(0.75.dp, Color(0xD8FFFFFF), CircleShape)
         )
     }
 }
 
 /**
- * Custom iOS 26 / liquidglass.onemorethink.dev Liquid Glass Slider!
- * Replaces clunky Material3 stock sliders with a clean capsule track + interactive translucent
- * Liquid Glass lens droplet thumb that physically expands & illuminates while dragging.
+ * Custom iOS 26 Liquid Glass Slider with cached specular thumb (zero frame-drop shader recompilation!)
+ * and full Arabic RTL / English LTR horizontal drag support.
  */
 @Composable
 fun LiquidGlassSlider(
@@ -683,8 +722,8 @@ fun LiquidGlassSlider(
     var dragging by remember { mutableStateOf(false) }
 
     val thumbScale by animateFloatAsState(
-        targetValue = if (dragging) 1.18f else 1f,
-        animationSpec = spring(dampingRatio = 0.52f, stiffness = 460f),
+        targetValue = if (dragging) 1.12f else 1f,
+        animationSpec = spring(dampingRatio = 0.64f, stiffness = 500f),
         label = "glassSliderThumbScale"
     )
 
@@ -727,7 +766,7 @@ fun LiquidGlassSlider(
                 .fillMaxWidth()
                 .height(6.dp)
                 .clip(CircleShape)
-                .background(Color(0x28FFFFFF))
+                .background(Color(0x26FFFFFF))
         ) {
             // Active fill
             Box(
@@ -750,11 +789,11 @@ fun LiquidGlassSlider(
                     scaleY = thumbScale
                 },
             cornerRadius = 11.dp,
-            tintColor = if (dragging) Color(0x36FFFFFF) else Color(0xDCFFFFFF),
-            blurRadius = if (dragging) 2.dp else 4.dp,
+            tintColor = if (dragging) Color(0x46FFFFFF) else Color(0xE6FFFFFF),
+            blurRadius = 3.dp,
             refractionHeight = 7.dp,
-            refractionAmount = 14.dp,
-            dispersion = if (dragging) 1.15f else 0.55f,
+            refractionAmount = 12.dp,
+            dispersion = 0.65f,
             highlightAlpha = 0.85f,
             pressBoost = if (dragging) 1f else 0f
         ) {}

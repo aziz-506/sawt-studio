@@ -73,6 +73,14 @@ Java_dev_sawtstudio_flow_SawtNativeEngine_nativeLoadModel(
         transcribe_session* new_session = nullptr;
         transcribe_status st = transcribe_open(model_path.c_str(), &mp, &sp, &new_session);
         if (st != TRANSCRIBE_OK || new_session == nullptr) {
+            LOGI("Primary transcribe_open failed (%d); retrying with CPU + no_mmap", st);
+            transcribe_model_load_params_init(&mp);
+            mp.backend = TRANSCRIBE_BACKEND_CPU;
+            mp.no_mmap = true;
+            new_session = nullptr;
+            st = transcribe_open(model_path.c_str(), &mp, &sp, &new_session);
+        }
+        if (st != TRANSCRIBE_OK || new_session == nullptr) {
             const char* err = transcribe_status_string(st);
             LOGE("transcribe_open failed for %s: %s (%d)", model_path.c_str(), err, st);
             std::string msg = std::string("ERR:") + (err ? err : "open failed");

@@ -117,7 +117,7 @@ class FloatingPillService : Service() {
 
         private const val HOLD_TO_TALK_MS = 550L
         private const val IDLE_SHRINK_DELAY_MS = 5_000L
-        private const val TOAST_DISMISS_MS = 3_800L
+        private const val TOAST_DISMISS_MS = 4_500L
         private const val COPY_CARD_DISMISS_MS = 6_500L
         private const val SETUP_PROMPT_DISMISS_MS = 6_500L
         private const val SNOOZE_NOTIF_TICK_MS = 60_000L
@@ -293,6 +293,7 @@ class FloatingPillService : Service() {
     private var hasMicFgs: Boolean = false
     private var lastTapMs: Long = 0L
     private var lastActiveClusterY: Int? = null
+    @Volatile private var recordingSessionGen: Long = 0L
 
     // Unified gesture state (survives IDLE -> RECORDING PTT morph without view detachment!)
     private var isPointerDown: Boolean = false
@@ -1737,6 +1738,9 @@ class FloatingPillService : Service() {
 
             val prev = mode
             mode = next
+            if (next != PillMode.RECORDING) {
+                recordingSessionGen++
+            }
 
             if (next != PillMode.IDLE) {
                 isIdleDimmed = false
@@ -1818,7 +1822,15 @@ class FloatingPillService : Service() {
                 updateWindowPositionSafe(layout.windowOrigin.x, layout.windowOrigin.y)
                 recordingClusterContainer.animate().cancel()
                 recordingClusterContainer.alpha = 0f
-                recordingClusterContainer.animate().alpha(1f).setDuration(120L).start()
+                recordingClusterContainer.scaleX = 0.94f
+                recordingClusterContainer.scaleY = 0.94f
+                recordingClusterContainer.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(130L)
+                    .setInterpolator(DecelerateInterpolator(1.6f))
+                    .start()
             }
 
             PillMode.TRANSCRIBING -> {
@@ -2741,35 +2753,46 @@ class FloatingPillService : Service() {
             isPushToTalkActive = false
         }
         transitionToMode(PillMode.RECORDING)
+        val gen = ++recordingSessionGen
 
-        val started = recorder.start(
-            onLevel = { level, _ ->
-                mainHandler.post {
-                    if (serviceDestroyed) return@post
-                    recordingMascot.pushVoiceAmplitude(level)
-                    waveformView.pushAmplitude(level)
-                }
-            },
-            onError = { err ->
-                CrashGuard.record(this, "AudioRecorder.start", IllegalStateException(err))
+        serviceScope.launch {
+            val started = withContext(Dispatchers.IO) {
+                recorder.start(
+                    onLevel = { level, _ ->
+                        mainHandler.post {
+                            if (serviceDestroyed || gen != recordingSessionGen) return@post
+                            recordingMascot.pushVoiceAmplitude(level)
+                            waveformView.pushAmplitude(level)
+                        }
+                    },
+                    onError = { err ->
+                        CrashGuard.record(this@FloatingPillService, "AudioRecorder.start", IllegalStateException(err))
+                    }
+                )
             }
-        )
-        if (!started) {
-            // Clear all pointer/PTT gesture state so releasing the finger NEVER double-triggers onTapIdleBubble()!
-            isPushToTalkActive = false
-            isPointerDown = false
-            isDraggingIdle = false
-            pttCancelHover = false
-            recycleVelocityTracker()
-            resetCancelBtnHoverVisual()
-            SoundCuePlayer.playCancel(this)
-            val reason = recorder.lastError
-            Toast.makeText(
-                this,
-                if (isAr) "تعذر فتح المايكروفون — تأكد أن المايك غير مشغول" else "Mic unavailable ($reason)",
-                Toast.LENGTH_LONG
-            ).show()
-            transitionToMode(PillMode.IDLE)
+            if (serviceDestroyed || gen != recordingSessionGen || mode != PillMode.RECORDING) {
+                if (started) {
+                    withContext(Dispatchers.IO) { recorder.cancel() }
+                }
+                return@launch
+            }
+            if (!started) {
+                // Clear all pointer/PTT gesture state so releasing the finger NEVER double-triggers onTapIdleBubble()!
+                isPushToTalkActive = false
+                isPointerDown = false
+                isDraggingIdle = false
+                pttCancelHover = false
+                recycleVelocityTracker()
+                resetCancelBtnHoverVisual()
+                SoundCuePlayer.playCancel(this@FloatingPillService)
+                val reason = recorder.lastError
+                Toast.makeText(
+                    this@FloatingPillService,
+                    if (isAr) "تعذر فتح المايكروفون — تأكد أن المايك غير مشغول" else "Mic unavailable ($reason)",
+                    Toast.LENGTH_LONG
+                ).show()
+                transitionToMode(PillMode.IDLE)
+            }
         }
     }
 
