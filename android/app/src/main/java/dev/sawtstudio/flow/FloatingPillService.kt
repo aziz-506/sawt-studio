@@ -115,15 +115,19 @@ class FloatingPillService : Service() {
         private const val ACTION_WAKE_NOW = "dev.sawtstudio.flow.WAKE_NOW"
         private const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
 
-        private const val HOLD_TO_TALK_MS = 520L
+        private const val HOLD_TO_TALK_MS = 550L
         private const val IDLE_SHRINK_DELAY_MS = 5_000L
-        private const val TOAST_DISMISS_MS = 4_800L
+        private const val TOAST_DISMISS_MS = 3_800L
         private const val COPY_CARD_DISMISS_MS = 6_500L
         private const val SETUP_PROMPT_DISMISS_MS = 6_500L
         private const val SNOOZE_NOTIF_TICK_MS = 60_000L
 
         private val _running = MutableStateFlow(false)
         val running: StateFlow<Boolean> = _running
+
+        @Volatile
+        private var _micFgsActive: Boolean = false
+        fun isMicFgsActive(): Boolean = _micFgsActive
 
         fun start(context: Context) {
             startInternal(context, ACTION_START_FROM_APP)
@@ -545,12 +549,16 @@ class FloatingPillService : Service() {
                     PillMode.TRANSCRIBING -> {
                         val pillW = dp(OverlayGeometry.THINKING_PILL_WIDTH_DP.toInt())
                         val pillH = dp(OverlayGeometry.CLUSTER_HEIGHT_DP.toInt())
-                        val pos = OverlayGeometry.computeToastOrigin(pillW, pillH, currentScreenBounds(), lastActiveClusterY)
-                        animateWindowPosition(pos.x, pos.y, 160L)
+                        val pos = OverlayGeometry.computeEdgeUndoOrigin(
+                            currentEdgePosition, pillW, pillH, currentScreenBounds(), lastActiveClusterY
+                        )
+                        animateWindowPosition(pos.x, pos.y, 150L)
                     }
                     PillMode.INSERTED_TOAST -> {
-                        val pos = OverlayGeometry.computeToastOrigin(dp(204), dp(38), currentScreenBounds(), lastActiveClusterY)
-                        animateWindowPosition(pos.x, pos.y, 160L)
+                        val pos = OverlayGeometry.computeEdgeUndoOrigin(
+                            currentEdgePosition, dp(106), dp(38), currentScreenBounds(), lastActiveClusterY
+                        )
+                        animateWindowPosition(pos.x, pos.y, 150L)
                     }
                     else -> {}
                 }
@@ -597,10 +605,10 @@ class FloatingPillService : Service() {
                             playFeedback = false
                         )
                     }
-                    // Keep SPECIAL_USE (or existing mic FGS if already held) and satisfy FGS start contract
                     promoteForegroundSafe(wantMicrophone = hasMicFgs)
                 } else {
-                    promoteForegroundSafe(wantMicrophone = hasMicFgs)
+                    // Active AccessibilityService qualifies for Android 14/15 FGS exemption; safely falls back to SPECIAL_USE if denied
+                    promoteForegroundSafe(wantMicrophone = hasMicPermission())
                     syncWisprVisibility()
                 }
             }
@@ -647,6 +655,7 @@ class FloatingPillService : Service() {
         hideAnimGeneration++
         _running.value = false
         hasMicFgs = false
+        _micFgsActive = false
         windowAttached = false
         isSnoozeUiActive = false
         isPointerDown = false
@@ -700,7 +709,7 @@ class FloatingPillService : Service() {
         if (Build.VERSION.SDK_INT >= 26) {
             val ch = NotificationChannel(
                 CHANNEL_ID,
-                "صَوت فلو — الفقاعة العائمة",
+                "Sawt Flow",
                 NotificationManager.IMPORTANCE_LOW
             )
             val nm = getSystemService(NotificationManager::class.java)
@@ -723,9 +732,9 @@ class FloatingPillService : Service() {
         val snoozed = isSnoozeUiActive || DictationVault.isSnoozed(this)
         if (snoozed) {
             val remMin = DictationVault.remainingSnoozeMinutesCeil(this).coerceAtLeast(1)
-            val title = if (isAr) "صَوت فلو في وضع النوم (متبقي $remMin د)" else "Sawt Flow sleeping (${remMin}m left)"
-            val subtitle = if (isAr) "هز الجهاز مرتين أو اضغط استيقاظ الآن" else "Double-shake phone or tap Wake Now"
-            val wakeLabel = if (isAr) "استيقاظ الآن" else "Wake Now"
+            val title = if (isAr) "Sawt Flow في وضع النوم ($remMin د)" else "Sawt Flow sleeping (${remMin}m left)"
+            val subtitle = if (isAr) "هز الجهاز مرتين أو اضغط استيقاظ" else "Double-shake phone or tap Wake"
+            val wakeLabel = if (isAr) "استيقاظ" else "Wake"
             val wakePi = createWakePendingIntent()
             val wakeAction = Notification.Action.Builder(null, wakeLabel, wakePi).build()
             return builder
@@ -738,8 +747,8 @@ class FloatingPillService : Service() {
                 .build()
         } else {
             val snoozeMin = currentAppearance.snoozeMinutes
-            val title = if (isAr) "صَوت فلو جاهز" else "Sawt Flow ready"
-            val subtitle = if (isAr) "اضغط أو استمر بالضغط على الفقاعة العائمة للتحدث" else "Tap or hold the floating bubble to dictate"
+            val title = if (isAr) "Sawt Flow جاهز" else "Sawt Flow ready"
+            val subtitle = if (isAr) "اضغط على الفقاعة العائمة للتحدث" else "Tap the floating bubble to dictate"
             val sleepLabel = if (isAr) "نوم ${snoozeMin}د" else "Sleep ${snoozeMin}m"
             val sleepIntent = Intent(this, FloatingPillService::class.java)
                 .setAction(ACTION_SNOOZE)
@@ -821,10 +830,12 @@ class FloatingPillService : Service() {
                             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
                     )
                     hasMicFgs = true
+                    _micFgsActive = true
                     return true
                 } catch (t: Throwable) {
                     CrashGuard.record(this, "FGS.micUpgradeFallback", t)
                     hasMicFgs = false
+                    _micFgsActive = false
                 }
             }
             return try {
@@ -839,10 +850,12 @@ class FloatingPillService : Service() {
                 try {
                     startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
                     hasMicFgs = true
+                    _micFgsActive = true
                     return true
                 } catch (t: Throwable) {
                     CrashGuard.record(this, "FGS.api30Mic", t)
                     hasMicFgs = false
+                    _micFgsActive = false
                 }
             }
             return try {
@@ -856,6 +869,7 @@ class FloatingPillService : Service() {
             return try {
                 startForeground(NOTIF_ID, notif)
                 hasMicFgs = hasMicPermission()
+                _micFgsActive = hasMicFgs
                 true
             } catch (t: Throwable) {
                 CrashGuard.record(this, "FGS.legacy", t)
@@ -1190,7 +1204,7 @@ class FloatingPillService : Service() {
         idleContainer.addView(idleEdgeDotIndicator)
         root.addView(idleContainer)
 
-        // 2. Ultra-Compact 3-Piece Wispr-Flow Recording & Thinking Cluster (~136dp × 34dp)
+        // 2. Exact Wispr Flow Android Recording Cluster: ( × )  [ · ı | ı | ı · ]  ( ✓ )  (174dp × 40dp)
         recordingClusterContainer = LinearLayout(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -1204,13 +1218,68 @@ class FloatingPillService : Service() {
             visibility = View.GONE
         }
 
+        cancelBtn = LiquidGlassCircleButton(
+            context = this,
+            kind = VectorIconKind.CLOSE,
+            isVermilionAccent = false
+        ).apply {
+            tag = "btn_cancel"
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            elevation = 0f
+            outlineProvider = null
+            setOnClickListener {
+                if (mode == PillMode.RECORDING && !isPushToTalkActive) {
+                    SoundCuePlayer.playCancel(this@FloatingPillService)
+                    recorder.cancelAsync()
+                    transitionToMode(PillMode.IDLE)
+                }
+            }
+        }
+
+        centerWaveGlassDrawable = LiquidGlassSurfaceDrawable(dpF(20f))
+        centerWavePill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(82), dp(40)).apply {
+                marginStart = dp(6)
+                marginEnd = dp(6)
+            }
+            setPadding(dp(11), dp(6), dp(11), dp(6))
+            background = centerWaveGlassDrawable
+            elevation = 0f
+            outlineProvider = null
+        }
+
+        // Keep initialized but GONE so center capsule stays a pure, centered 9-bar Wispr waveform
+        recordingMascot = SawtMascotNativeView(
+            context = this,
+            drawVermilionBg = false,
+            cornerRadiusPx = dpF(6f)
+        ).apply {
+            mood = MascotMood.LISTENING
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(1, 1)
+        }
+
+        waveformView = AcousticDotWaveformView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(22)
+            )
+        }
+
+        centerWavePill.addView(recordingMascot)
+        centerWavePill.addView(waveformView)
+        installActivePillDragListener(centerWavePill)
+
         confirmBtn = LiquidGlassCircleButton(
             context = this,
             kind = VectorIconKind.CHECK,
             isVermilionAccent = true
         ).apply {
             tag = "btn_confirm"
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             elevation = 0f
             outlineProvider = null
             setOnClickListener {
@@ -1221,111 +1290,20 @@ class FloatingPillService : Service() {
             }
         }
 
-        centerWaveGlassDrawable = LiquidGlassSurfaceDrawable(dpF(17f))
-        centerWavePill = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(dp(66), dp(34)).apply {
-                marginStart = dp(5)
-                marginEnd = dp(5)
-            }
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-            background = centerWaveGlassDrawable
-            elevation = 0f
-            outlineProvider = null
-        }
-
-        recordingMascot = SawtMascotNativeView(
-            context = this,
-            drawVermilionBg = false,
-            cornerRadiusPx = dpF(6f)
-        ).apply {
-            mood = MascotMood.LISTENING
-            horizontalInsetFraction = 0.04f
-            layoutParams = LinearLayout.LayoutParams(dp(16), dp(16))
-        }
-
-        waveformView = AcousticDotWaveformView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, dp(20), 1f).apply {
-                marginStart = dp(4)
-            }
-        }
-
-        centerWavePill.addView(recordingMascot)
-        centerWavePill.addView(waveformView)
-        installActivePillDragListener(centerWavePill)
-
-        cancelBtn = LiquidGlassCircleButton(
-            context = this,
-            kind = VectorIconKind.CLOSE,
-            isVermilionAccent = false
-        ).apply {
-            tag = "btn_cancel"
-            layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
-            elevation = 0f
-            outlineProvider = null
-            setOnClickListener {
-                if (mode == PillMode.RECORDING && !isPushToTalkActive) {
-                    SoundCuePlayer.playCancel(this@FloatingPillService)
-                    recorder.cancel()
-                    transitionToMode(PillMode.IDLE)
-                }
-            }
-        }
-
-        recordingClusterContainer.addView(confirmBtn)
-        recordingClusterContainer.addView(centerWavePill)
+        // Exact Wispr Flow order: Cancel (×) LEFT, Pure Waveform CENTER, Confirm (✓) RIGHT under right thumb
         recordingClusterContainer.addView(cancelBtn)
+        recordingClusterContainer.addView(centerWavePill)
+        recordingClusterContainer.addView(confirmBtn)
         root.addView(recordingClusterContainer)
 
-        // 3. Crisp In-App Post-Insert Undo Pill (204dp × 38dp, 4.8s, strictly above keyboard)
+        // 3. Minimal In-Place Frosted Glass Undo Pill (106dp × 38dp — zero mascot clutter, zero red bar!)
         toastGlassDrawable = LiquidGlassSurfaceDrawable(dpF(19f))
         toastContainer = FrameLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(204), dp(38))
+            layoutParams = FrameLayout.LayoutParams(dp(106), dp(38))
             background = toastGlassDrawable
             elevation = 0f
             outlineProvider = null
             visibility = View.GONE
-        }
-
-        val toastRow = LinearLayout(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(9), dp(4), dp(7), dp(5))
-        }
-
-        toastMascot = SawtMascotNativeView(this, drawVermilionBg = false, cornerRadiusPx = dpF(6f)).apply {
-            mood = MascotMood.HAPPY
-            horizontalInsetFraction = 0.05f
-            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
-        }
-
-        toastLabel = TextView(this).apply {
-            textSize = 12f
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(6)
-                marginEnd = dp(4)
-            }
-        }
-
-        toastUndoBtn = TextView(this).apply {
-            textSize = 11.5f
-            setTextColor(Color.WHITE)
-            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpF(12f)
-                setColor(SawtBrand.VERMILION_INT)
-            }
-            setPadding(dp(9), dp(4), dp(9), dp(4))
             setOnClickListener {
                 SoundCuePlayer.playCancel(this@FloatingPillService)
                 val ok = SawtAccessibilityService.undoLastInsertion()
@@ -1341,19 +1319,34 @@ class FloatingPillService : Service() {
             }
         }
 
-        toastRow.addView(toastMascot)
-        toastRow.addView(toastLabel)
-        toastRow.addView(toastUndoBtn)
-        toastContainer.addView(toastRow)
-
-        toastCountdown = CountdownLineView(this, SawtBrand.VERMILION_INT).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                dp(146),
-                dp(2),
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            ).apply { bottomMargin = dp(2) }
+        toastMascot = SawtMascotNativeView(this, drawVermilionBg = false, cornerRadiusPx = dpF(6f)).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(1, 1)
         }
-        toastContainer.addView(toastCountdown)
+        toastLabel = TextView(this).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(1, 1)
+        }
+        toastCountdown = CountdownLineView(this, SawtBrand.VERMILION_INT).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(1, 1)
+        }
+
+        toastUndoBtn = TextView(this).apply {
+            textSize = 13f
+            maxLines = 1
+            setTextColor(Color.WHITE)
+            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
+            )
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+
+        toastContainer.addView(toastUndoBtn)
         root.addView(toastContainer)
 
         // 4. Compact Copy/Share Fallback Card (max 286dp, 6.5s)
@@ -1681,12 +1674,10 @@ class FloatingPillService : Service() {
             isLightSurface = !pttCancelHover && palette.isLightSurface
         )
 
-        // 3. Compact Toast, Copy Card, Setup Prompt
+        // 3. Minimal In-Place Undo Pill, Copy Card, Setup Prompt
         val cardAlpha = singleShapeAlpha.coerceAtLeast(if (blurActiveForSingleShape) 0.68f else 0.88f)
-        toastGlassDrawable.configure(palette.tintRgb, cardAlpha, refract, dpF(19f), palette.warmBounce, palette.isLightSurface)
-        toastMascot.outlineColor = palette.mascotOutlineColor
-        toastMascot.outlineWidthPx = dpF(palette.mascotOutlineWidthDp * 0.85f)
-        toastLabel.setTextColor(palette.textColor)
+        toastGlassDrawable.configure(palette.tintRgb, cardAlpha, refract, dpF(19f), 0.15f, palette.isLightSurface)
+        toastUndoBtn.setTextColor(palette.textColor)
 
         val maxCardW = (currentScreenBounds().screenWidthPx - dp(28)).coerceAtMost(dp(310))
         copyCardContainer.layoutParams = (copyCardContainer.layoutParams as FrameLayout.LayoutParams).apply {
@@ -1738,6 +1729,7 @@ class FloatingPillService : Service() {
         if (serviceDestroyed) return
         try {
             hideAnimGeneration++
+            cancelSpringsAndAnimators()
             mainHandler.removeCallbacks(collapseRunnable)
             mainHandler.removeCallbacks(idleShrinkRunnable)
             countdownAnimator?.cancel()
@@ -1757,45 +1749,6 @@ class FloatingPillService : Service() {
                     r.scaleX = 1f
                     r.scaleY = 1f
                 }
-            }
-
-            // Smooth RECORDING -> TRANSCRIBING morph without view teardown!
-            // Wait until BOTH confirmBtn and cancelBtn reach View.GONE before enabling single-shape window blur!
-            if (prev == PillMode.RECORDING && next == PillMode.TRANSCRIBING) {
-                recordingMascot.mood = MascotMood.THINKING
-                waveformView.setProcessingMode(true)
-                var remainingCollapses = 2
-                val onSideButtonCollapsed = {
-                    remainingCollapses--
-                    if (remainingCollapses <= 0 && !serviceDestroyed && mode == PillMode.TRANSCRIBING) {
-                        applyAppearanceLive(sizeChanged = false)
-                        val pillW = dp(OverlayGeometry.THINKING_PILL_WIDTH_DP.toInt())
-                        val pillH = dp(OverlayGeometry.CLUSTER_HEIGHT_DP.toInt())
-                        val pos = OverlayGeometry.computeToastOrigin(pillW, pillH, currentScreenBounds(), lastActiveClusterY)
-                        animateWindowPosition(pos.x, pos.y, 160L)
-                    }
-                }
-                confirmBtn.animate().cancel()
-                cancelBtn.animate().cancel()
-                confirmBtn.animate()
-                    .scaleX(0f).scaleY(0f).alpha(0f)
-                    .setDuration(140L)
-                    .withEndAction {
-                        if (!serviceDestroyed && mode == PillMode.TRANSCRIBING) {
-                            confirmBtn.visibility = View.GONE
-                            onSideButtonCollapsed()
-                        }
-                    }.start()
-                cancelBtn.animate()
-                    .scaleX(0f).scaleY(0f).alpha(0f)
-                    .setDuration(140L)
-                    .withEndAction {
-                        if (!serviceDestroyed && mode == PillMode.TRANSCRIBING) {
-                            cancelBtn.visibility = View.GONE
-                            onSideButtonCollapsed()
-                        }
-                    }.start()
-                return
             }
 
             renderModeVisibility(next)
@@ -1843,11 +1796,10 @@ class FloatingPillService : Service() {
                 idleContainer.alpha = if (isIdleDimmed) currentAppearance.idleDimAlpha() else 1f
                 applyAppearanceLive(sizeChanged = false)
                 val pos = computeIdlePositionPx(shrunken = isIdleShrunken)
-                animateWindowPosition(pos.x, pos.y, 180L)
+                animateWindowPosition(pos.x, pos.y, 170L)
             }
 
             PillMode.RECORDING -> {
-                recordingMascot.mood = MascotMood.LISTENING
                 waveformView.setProcessingMode(false)
                 confirmBtn.animate().cancel()
                 cancelBtn.animate().cancel()
@@ -1863,36 +1815,48 @@ class FloatingPillService : Service() {
 
                 val layout = computeClusterLayout(isPushToTalk = isPushToTalkActive)
                 lastActiveClusterY = layout.windowOrigin.y
-                animateWindowPosition(layout.windowOrigin.x, layout.windowOrigin.y, 170L)
-                animatePopIn(recordingClusterContainer)
+                updateWindowPositionSafe(layout.windowOrigin.x, layout.windowOrigin.y)
+                recordingClusterContainer.animate().cancel()
+                recordingClusterContainer.alpha = 0f
+                recordingClusterContainer.animate().alpha(1f).setDuration(120L).start()
             }
 
             PillMode.TRANSCRIBING -> {
-                recordingMascot.mood = MascotMood.THINKING
                 waveformView.setProcessingMode(true)
+                confirmBtn.animate().cancel()
+                cancelBtn.animate().cancel()
                 confirmBtn.visibility = View.GONE
                 cancelBtn.visibility = View.GONE
                 applyAppearanceLive(sizeChanged = false)
 
                 val pillW = dp(OverlayGeometry.THINKING_PILL_WIDTH_DP.toInt())
                 val pillH = dp(OverlayGeometry.CLUSTER_HEIGHT_DP.toInt())
-                val pos = OverlayGeometry.computeToastOrigin(pillW, pillH, currentScreenBounds(), lastActiveClusterY)
-                animateWindowPosition(pos.x, pos.y, 160L)
+                val pos = OverlayGeometry.computeEdgeUndoOrigin(
+                    position = currentEdgePosition,
+                    viewWidthPx = pillW,
+                    viewHeightPx = pillH,
+                    bounds = currentScreenBounds(),
+                    preferredAnchorY = lastActiveClusterY
+                )
+                animateWindowPosition(pos.x, pos.y, 130L)
             }
 
             PillMode.INSERTED_TOAST -> {
                 toastContainer.layoutDirection = if (isAr) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-                toastLabel.text = if (isAr) "تم الإدراج" else "Inserted"
-                toastUndoBtn.text = if (isAr) "تراجع ↩" else "Undo ↩"
-                toastMascot.mood = MascotMood.HAPPY
+                toastUndoBtn.text = if (isAr) "↩ تراجع" else "↩ Undo"
                 applyAppearanceLive(sizeChanged = false)
-                startCountdown(toastCountdown, TOAST_DISMISS_MS)
 
-                val pos = OverlayGeometry.computeToastOrigin(dp(204), dp(38), currentScreenBounds(), lastActiveClusterY)
-                animateWindowPosition(pos.x, pos.y, 140L)
+                val pos = OverlayGeometry.computeEdgeUndoOrigin(
+                    position = currentEdgePosition,
+                    viewWidthPx = dp(106),
+                    viewHeightPx = dp(38),
+                    bounds = currentScreenBounds(),
+                    preferredAnchorY = lastActiveClusterY
+                )
+                updateWindowPositionSafe(pos.x, pos.y)
                 toastContainer.animate().cancel()
                 toastContainer.alpha = 0f
-                toastContainer.animate().alpha(1f).setDuration(140L).start()
+                toastContainer.animate().alpha(1f).setDuration(130L).start()
             }
 
             PillMode.COPY_CARD -> {
@@ -2125,7 +2089,7 @@ class FloatingPillService : Service() {
                 val dx = (event.rawX - dragDownRawX).roundToInt()
                 val dy = (event.rawY - dragDownRawY).roundToInt()
 
-                if (!isDraggingIdle && hypot(dx.toDouble(), dy.toDouble()) > dp(8).toDouble()) {
+                if (!isDraggingIdle && hypot(dx.toDouble(), dy.toDouble()) > dp(12).toDouble()) {
                     isDraggingIdle = true
                     mainHandler.removeCallbacks(holdToTalkRunnable)
                     SoundCuePlayer.playSnapTick(this)
@@ -2191,7 +2155,7 @@ class FloatingPillService : Service() {
                         if (mode == PillMode.RECORDING) {
                             if (shouldCancel) {
                                 SoundCuePlayer.playCancel(this@FloatingPillService)
-                                recorder.cancel()
+                                recorder.cancelAsync()
                                 transitionToMode(PillMode.IDLE)
                             } else {
                                 SoundCuePlayer.playConfirm(this@FloatingPillService)
@@ -2614,9 +2578,9 @@ class FloatingPillService : Service() {
             if (showToast) {
                 val isAr = DictationVault.getUiLang(this) == "ar"
                 val msg = if (byShake) {
-                    if (isAr) "صَوت فلو رجع!" else "Sawt Flow is back!"
+                    if (isAr) "Sawt Flow رجع!" else "Sawt Flow is back!"
                 } else {
-                    if (isAr) "تم إيقاظ صَوت فلو" else "Sawt Flow awake"
+                    if (isAr) "تم إيقاظ Sawt Flow" else "Sawt Flow awake"
                 }
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
@@ -2811,12 +2775,6 @@ class FloatingPillService : Service() {
 
     private fun finishRecordingAndProcess() {
         try {
-            val (pcmFloat, pcmShort) = recorder.stop()
-            if (pcmFloat.size < 2800) {
-                SoundCuePlayer.playCancel(this)
-                transitionToMode(PillMode.IDLE)
-                return
-            }
             transitionToMode(PillMode.TRANSCRIBING)
 
             val activeModel = DictationVault.getActiveModel(this)
@@ -2827,9 +2785,16 @@ class FloatingPillService : Service() {
 
             serviceScope.launch {
                 try {
+                    // Stop AudioRecord on IO dispatcher so tapping Done NEVER freezes the UI thread!
+                    val (pcmFloat, pcmShort) = withContext(Dispatchers.IO) { recorder.stop() }
+                    if (pcmFloat.size < 2000) {
+                        SoundCuePlayer.playCancel(this@FloatingPillService)
+                        transitionToMode(PillMode.IDLE)
+                        return@launch
+                    }
+
                     val durationSec = pcmFloat.size / 16_000.0
                     val wavFile = File(DictationVault.recordingsDir(this@FloatingPillService), "rec_${UUID.randomUUID()}.wav")
-                    // Run WAV write on IO dispatcher so THINKING shimmer never drops frames
                     withContext(Dispatchers.IO) {
                         try { AudioRecorder16k.writeWav16k(wavFile, pcmShort) } catch (_: Throwable) {}
                     }
@@ -3160,25 +3125,26 @@ class FloatingPillService : Service() {
                     float vDepth = clamp((p.y / halfSize.y) * 0.5 + 0.5, 0.0, 1.0);
                     float3 baseRgb = uTint.rgb * mix(1.06, 0.88, vDepth);
 
-                    // Subtle chromatic dispersion whisper along curved lens bevel
-                    float dispScale = uDispersion * rimFactor * (0.25 + 0.75 * uRefract);
-                    float3 coolEdge = float3(0.94, 0.98, 1.0) * topLeftFresnel * (0.48 + 0.34 * uRefract);
-                    float3 warmEdge = float3(1.0, 0.34, 0.16) * bottomRightBounce * (0.14 + 0.24 * uWarmBounce + dispScale);
+                    // Pure Apple Liquid Glass Fresnel specular (neutral cool-white rim on dark/clear glass; subtle vermilion only on brand accent)
+                    float dispScale = uDispersion * rimFactor * (0.20 + 0.65 * uRefract);
+                    float3 coolEdge = float3(0.96, 0.98, 1.0) * topLeftFresnel * (0.44 + 0.30 * uRefract);
+                    float3 bounceTint = mix(float3(0.86, 0.88, 0.92), float3(1.0, 0.42, 0.24), smoothstep(0.80, 1.0, uWarmBounce));
+                    float3 warmEdge = bounceTint * bottomRightBounce * (0.10 + 0.14 * uRefract + dispScale * 0.5);
 
                     // Interactive touch caustic
                     float2 touchDelta = (fragCoord - uPressPos * uRes) / max(min(uRes.x, uRes.y), 1.0);
-                    float caustic = exp(-dot(touchDelta, touchDelta) * 5.2) * uPress * 0.28;
+                    float caustic = exp(-dot(touchDelta, touchDelta) * 5.2) * uPress * 0.22;
 
-                    float sheenGain = mix(0.18, 0.26, uLightSurface);
+                    float sheenGain = mix(0.11, 0.22, uLightSurface);
                     float3 outRgb = baseRgb + coolEdge + warmEdge + float3(1.0) * (domeSheen * sheenGain + caustic);
 
-                    // Crisp 0.8px outer separation hairline for guaranteed contrast over both pure white & black apps
-                    float outerHairline = 1.0 - smoothstep(0.0, 1.15, edgeDist);
-                    float3 hairlineColor = mix(float3(0.05, 0.03, 0.03), float3(0.12, 0.09, 0.08), uLightSurface);
-                    float hairlineStrength = mix(0.24, 0.32, uLightSurface);
+                    // Ultra-clean 0.8px optical rim separation
+                    float outerHairline = 1.0 - smoothstep(0.0, 1.10, edgeDist);
+                    float3 hairlineColor = mix(float3(1.0, 1.0, 1.0), float3(0.14, 0.12, 0.12), uLightSurface);
+                    float hairlineStrength = mix(0.22, 0.20, uLightSurface);
                     outRgb = mix(outRgb, hairlineColor, outerHairline * hairlineStrength);
 
-                    float outAlpha = clamp(uTint.a + topLeftFresnel * 0.22 + outerHairline * 0.18 + caustic * 0.2, 0.0, 0.98) * aa;
+                    float outAlpha = clamp(uTint.a + topLeftFresnel * 0.20 + outerHairline * 0.14 + caustic * 0.18, 0.0, 0.98) * aa;
                     outRgb = clamp(outRgb, 0.0, 1.0);
                     return half4(half3(outRgb * outAlpha), half(outAlpha));
                 }
@@ -3538,18 +3504,23 @@ class FloatingPillService : Service() {
             val h = height.toFloat()
             if (w <= 0f || h <= 0f) return
 
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
             val step = w / dotCount
-            val dotW = (step * 0.44f).coerceIn(3f, 5.5f)
+            val dotW = (step * 0.42f).coerceIn(2.3f * density, 3.4f * density)
             for (i in 0 until dotCount) {
                 val cx = step * (i + 0.5f)
                 val level = displayed[i]
                 val bh = (h * level).coerceAtLeast(dotW)
                 val top = (h - bh) / 2f
-                barPaint.color = when {
-                    processing -> Color.argb((135 + 120 * level).roundToInt().coerceIn(130, 255), 255, 86, 48)
-                    level > 0.56f -> SawtBrand.VERMILION_INT
-                    lightSurface -> Color.argb((175 + 75 * level).roundToInt().coerceIn(165, 250), 26, 20, 18)
-                    else -> Color.argb((175 + 80 * level).roundToInt().coerceIn(165, 255), 255, 255, 255)
+                val alpha = if (processing) {
+                    (115 + 125 * level).roundToInt().coerceIn(110, 240)
+                } else {
+                    (170 + 85 * level).roundToInt().coerceIn(165, 255)
+                }
+                barPaint.color = if (lightSurface) {
+                    Color.argb(alpha, 24, 20, 19)
+                } else {
+                    Color.argb(alpha, 255, 255, 255)
                 }
                 rect.set(cx - dotW / 2f, top, cx + dotW / 2f, top + bh)
                 canvas.drawRoundRect(rect, dotW / 2f, dotW / 2f, barPaint)

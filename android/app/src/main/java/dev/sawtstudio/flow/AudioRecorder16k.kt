@@ -39,6 +39,13 @@ class AudioRecorder16k {
         if (isRecording.get()) return true
         lastError = null
 
+        // If a previous async cancel is still finishing AudioRecord.release(), wait briefly so mic isn't busy
+        val lingering = thread
+        if (lingering != null && lingering.isAlive) {
+            try { lingering.join(450) } catch (_: Throwable) {}
+            thread = null
+        }
+
         val sampleRate = 16_000
         val minBufRaw = try {
             AudioRecord.getMinBufferSize(
@@ -105,7 +112,7 @@ class AudioRecorder16k {
         isRecording.set(true)
 
         thread = Thread({
-            val buf = ShortArray(1024)
+            val buf = ShortArray(512)
             var lastEmit = 0L
             try {
                 while (isRecording.get()) {
@@ -121,10 +128,10 @@ class AudioRecorder16k {
                             }
                         }
                         val now = System.currentTimeMillis()
-                        if (now - lastEmit >= 50L) {
+                        if (now - lastEmit >= 32L) {
                             lastEmit = now
                             val rms = sqrt(sumSq / read.toDouble()).toFloat()
-                            val norm = (rms * 6.5f).coerceIn(0f, 1f)
+                            val norm = (rms * 7.2f).coerceIn(0f, 1f)
                             try {
                                 onLevel(norm, (now - startedAtMs) / 1000.0)
                             } catch (_: Throwable) {}
@@ -161,6 +168,11 @@ class AudioRecorder16k {
         val shorts = synchronized(samplesLock) { pcm16List.toShortArray() }
         val floats = FloatArray(shorts.size) { i -> shorts[i] / 32768f }
         return floats to shorts
+    }
+
+    fun cancelAsync() {
+        isRecording.set(false)
+        synchronized(samplesLock) { pcm16List.clear() }
     }
 
     fun cancel() {

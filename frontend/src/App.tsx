@@ -144,7 +144,7 @@ export default function App() {
         side="top"
         align="end"
         gather={false}
-        title={isAr ? 'صَوت فلو' : 'Sawt Flow'}
+        title="Sawt Flow"
         labels={isAr ? { less: 'إظهار أقل', clear: 'مسح' } : undefined}
       />
 
@@ -169,7 +169,7 @@ export default function App() {
                 <SawtMascot mood={isPlaying ? 'listening' : 'idle'} size={38} rounded={12} />
                 <div className="flex items-center gap-2.5">
                   <span className="text-base font-extrabold tracking-tight text-[var(--sawt-text)]">
-                    {isAr ? 'صَوت فلو' : 'Sawt Flow'}
+                    Sawt Flow
                   </span>
                   <GlassBadge
                     className="bg-[#FF421C] [&.rounded-full]:bg-[#FF421C] text-white"
@@ -692,7 +692,7 @@ export default function App() {
               <div className="flex items-center gap-2.5">
                 <SawtMascot mood="idle" size={26} rounded={7} />
                 <span className="font-bold text-[var(--sawt-text)]">
-                  Sawt Flow · صَوت فلو {RELEASE_VERSION}
+                  Sawt Flow {RELEASE_VERSION}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-5">

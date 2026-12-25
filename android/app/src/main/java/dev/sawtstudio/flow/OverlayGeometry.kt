@@ -117,12 +117,12 @@ object OverlayGeometry {
 
     const val FLING_VELOCITY_THRESHOLD_DP_PER_SEC = 420f
 
-    // Ultra-compact Wispr-Flow active recording cluster: 30 + 5 + 66 + 5 + 30 = 136dp × 34dp
-    const val CLUSTER_BUTTON_DP = 30f
-    const val CLUSTER_WAVE_WIDTH_DP = 66f
-    const val CLUSTER_HEIGHT_DP = 34f
-    const val CLUSTER_GAP_DP = 5f
-    const val THINKING_PILL_WIDTH_DP = 74f
+    // Exact Wispr Flow Android recording cluster proportions: 40 + 6 + 82 + 6 + 40 = 174dp × 40dp
+    const val CLUSTER_BUTTON_DP = 40f
+    const val CLUSTER_WAVE_WIDTH_DP = 82f
+    const val CLUSTER_HEIGHT_DP = 40f
+    const val CLUSTER_GAP_DP = 6f
+    const val THINKING_PILL_WIDTH_DP = 82f
 
     const val SNOOZE_REVEAL_Y_FRACTION = 0.72f
     const val SNOOZE_REVEAL_RADIUS_DP = 140f
@@ -368,6 +368,36 @@ object OverlayGeometry {
         }
         val y = rawY.coerceIn(yRange.first, yRange.last)
         return PointPx(x, y)
+    }
+
+    /**
+     * Anchors the minimal Undo pill (`↩ تراجع` / `↩ Undo`) IN-PLACE on the SAME screen edge
+     * where the bubble sits (zero jumping across screen!) strictly above the keyboard.
+     */
+    fun computeEdgeUndoOrigin(
+        position: FreeEdgePosition,
+        viewWidthPx: Int,
+        viewHeightPx: Int,
+        bounds: ScreenBoundsPx,
+        preferredAnchorY: Int? = null
+    ): PointPx {
+        val pos = position.sanitized()
+        val marginX = bounds.dpToPx(HORIZONTAL_SAFE_MARGIN_DP)
+        val minX = marginX.coerceAtMost((bounds.screenWidthPx - viewWidthPx).coerceAtLeast(0))
+        val maxX = (bounds.screenWidthPx - viewWidthPx - marginX).coerceAtLeast(minX)
+        val x = if (pos.isRightEdge) maxX else minX
+
+        val yRange = safeYRangePx(bounds, viewHeightPx)
+        val safeUpperMaxY = (bounds.screenHeightPx * 0.52f).roundToInt() - viewHeightPx
+        val rawY = when {
+            bounds.imeTopPx > 0 -> {
+                val aboveIme = bounds.imeTopPx - viewHeightPx - bounds.dpToPx(IME_CLEARANCE_DP)
+                minOf(aboveIme, (bounds.screenHeightPx * 0.56f).roundToInt() - viewHeightPx)
+            }
+            preferredAnchorY != null && preferredAnchorY > 0 -> minOf(preferredAnchorY, safeUpperMaxY)
+            else -> safeUpperMaxY
+        }
+        return PointPx(x, rawY.coerceIn(yRange.first, yRange.last))
     }
 
     fun clampWindowOrigin(

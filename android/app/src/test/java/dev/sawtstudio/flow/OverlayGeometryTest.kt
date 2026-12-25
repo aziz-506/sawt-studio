@@ -138,7 +138,7 @@ class OverlayGeometryTest {
         val bubbleOrigin = PointPx(930, 1200)
         val bubbleSize = SizePx(126, 126)
 
-        // With keyboard open: ultra-compact 136dp × 34dp strictly above IME
+        // With keyboard open: Wispr-exact 174dp × 40dp (40dp buttons, 6dp gaps, 82dp wave) strictly above IME
         val imeBounds = phoneBounds.copy(imeTopPx = 1560)
         val layout = OverlayGeometry.computeRecordingClusterLayout(
             anchorBubbleOrigin = bubbleOrigin,
@@ -148,11 +148,11 @@ class OverlayGeometryTest {
         )
         val widthDp = layout.totalWidthPx / 3f
         val heightDp = layout.totalHeightPx / 3f
-        assertTrue("Expected compact width <= 144dp, was $widthDp", widthDp in 130f..144f)
-        assertEquals(34f, heightDp, 1f)
-        assertEquals(30 * 3, layout.confirmSizePx)
-        assertEquals(30 * 3, layout.cancelSizePx)
-        assertEquals(5 * 3, layout.gapPx)
+        assertTrue("Expected Wispr-exact width 170..178dp, was $widthDp", widthDp in 170f..178f)
+        assertEquals(40f, heightDp, 1f)
+        assertEquals(40 * 3, layout.confirmSizePx)
+        assertEquals(40 * 3, layout.cancelSizePx)
+        assertEquals(6 * 3, layout.gapPx)
         assertTrue(layout.windowOrigin.y + layout.totalHeightPx <= 1560 - 54)
         assertTrue(layout.windowOrigin.x >= 0)
         assertTrue(layout.windowOrigin.x + layout.totalWidthPx <= imeBounds.screenWidthPx)
@@ -213,6 +213,35 @@ class OverlayGeometryTest {
         // Even when imeTopPx is 0 (unreported), Undo toast stays in safe upper half (<= 50%), NEVER 78% behind keyboard!
         val posNoIme = OverlayGeometry.computeToastOrigin(toastW, toastH, phoneBounds, preferredAnchorY = null)
         assertTrue(posNoIme.y + toastH <= (2400 * 0.51f).toInt())
+    }
+
+    @Test
+    fun edgeUndoOriginStaysOnSameBubbleEdgeAboveKeyboard() {
+        val pillW = 104 * 3
+        val pillH = 38 * 3
+        val imeBounds = phoneBounds.copy(imeTopPx = 1480)
+
+        // Right-edge bubble -> Undo pill stays anchored on RIGHT edge, strictly above keyboard
+        val rightUndo = OverlayGeometry.computeEdgeUndoOrigin(
+            position = FreeEdgePosition(isRightEdge = true, yFraction = 0.55f),
+            viewWidthPx = pillW,
+            viewHeightPx = pillH,
+            bounds = imeBounds,
+            preferredAnchorY = 1320
+        )
+        assertEquals(1080 - pillW - 12 * 3, rightUndo.x)
+        assertTrue(rightUndo.y + pillH <= 1480 - 54)
+
+        // Left-edge bubble -> Undo pill stays anchored on LEFT edge, strictly above keyboard
+        val leftUndo = OverlayGeometry.computeEdgeUndoOrigin(
+            position = FreeEdgePosition(isRightEdge = false, yFraction = 0.55f),
+            viewWidthPx = pillW,
+            viewHeightPx = pillH,
+            bounds = imeBounds,
+            preferredAnchorY = 1320
+        )
+        assertEquals(12 * 3, leftUndo.x)
+        assertTrue(leftUndo.y + pillH <= 1480 - 54)
     }
 
     @Test

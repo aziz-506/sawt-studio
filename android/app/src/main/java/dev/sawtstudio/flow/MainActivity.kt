@@ -278,7 +278,7 @@ fun SawtFlowApp() {
                                 }
                                 Column {
                                     Text(
-                                        text = if (isAr) "صَوت فلو" else "Sawt Flow",
+                                        text = "Sawt Flow",
                                         fontSize = 18.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = TextPrimary,
