@@ -15,7 +15,6 @@ import {
   ZapIcon,
 } from '@hugeicons/core-free-icons';
 import {
-  GlassBadge,
   GlassButton,
   GlassButtonGroup,
   GlassButtonGroupItem,
@@ -76,12 +75,13 @@ function groupBidiWordRuns(words: TimedWord[]): WordRun[] {
   return runs;
 }
 
-const RELEASE_NUM = '1.6.0';
+const RELEASE_NUM = '1.9.0-beta';
 const RELEASE_VERSION = `v${RELEASE_NUM}`;
 const GITHUB_REPO = 'https://github.com/aziz-506/sawt-studio';
-const GITHUB_RELEASES = `${GITHUB_REPO}/releases/latest`;
-const WIN_DOWNLOAD_URL = `${GITHUB_REPO}/releases/download/${RELEASE_VERSION}/Sawt-Flow_${RELEASE_NUM}_x64-setup.exe`;
-const ANDROID_DOWNLOAD_URL = `${GITHUB_REPO}/releases/latest/download/SawtFlow-android-arm64.apk`;
+const WIN_DOWNLOAD_URL =
+  'https://drive.google.com/file/d/10AHqoNyCbYXxPFvq6AgYFAcjPxpqpG-7/view';
+const ANDROID_DOWNLOAD_URL =
+  'https://drive.google.com/file/d/1sUZ2uAvPwupecZ9KV-aQX9HG0xih1Wc5/view';
 const HF_NANO_URL = 'https://huggingface.co/aziz506/sawt-transcribe-2.0-nano';
 const HF_FULL_URL = 'https://huggingface.co/aziz506/sawt-transcribe-2.0';
 const FULL_DEMO_VIDEO_URL =
@@ -141,7 +141,7 @@ export default function App() {
     <GlassSurfaceProvider surface="hybrid">
       <GlassStyles />
       <GlassToaster
-        side="top"
+        side="bottom"
         align="end"
         gather={false}
         title="Sawt Flow"
@@ -156,27 +156,24 @@ export default function App() {
           style={{
             background:
               theme === 'dark'
-                ? 'radial-gradient(60% 42% at 18% 8%, rgba(255,66,28,0.30) 0%, rgba(255,96,54,0.08) 48%, rgba(14,11,10,0) 76%), radial-gradient(48% 42% at 86% 24%, rgba(255,112,72,0.20) 0%, rgba(255,66,28,0.06) 46%, rgba(14,11,10,0) 74%)'
-                : 'radial-gradient(56% 38% at 18% 8%, rgba(255,66,28,0.14) 0%, rgba(255,122,69,0.05) 50%, rgba(250,248,247,0) 76%), radial-gradient(48% 36% at 86% 22%, rgba(255,112,72,0.11) 0%, rgba(250,248,247,0) 72%)',
+                ? 'radial-gradient(60% 42% at 18% 8%, rgba(255,66,28,0.28) 0%, rgba(255,96,54,0.07) 48%, rgba(14,11,10,0) 76%), radial-gradient(48% 42% at 86% 24%, rgba(255,112,72,0.18) 0%, rgba(255,66,28,0.05) 46%, rgba(14,11,10,0) 74%)'
+                : 'radial-gradient(56% 38% at 18% 8%, rgba(255,66,28,0.13) 0%, rgba(255,122,69,0.05) 50%, rgba(250,248,247,0) 76%), radial-gradient(48% 36% at 86% 22%, rgba(255,112,72,0.10) 0%, rgba(250,248,247,0) 72%)',
           }}
         />
 
         <div className="relative z-10">
-          {/* Top Bar — Plain Matte Editorial Header (uniform 40px controls, gap-2) */}
+          {/* Top Bar — Plain Matte Editorial Header (uniform 40px controls, crisp non-stretchy glass) */}
           <header className="sticky top-0 z-30 border-b border-[var(--sawt-border)] bg-[var(--sawt-bg)]">
             <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
               <div className="flex items-center gap-3">
                 <SawtMascot mood={isPlaying ? 'listening' : 'idle'} size={38} rounded={12} />
                 <div className="flex items-center gap-2.5">
-                  <span className="text-base font-extrabold tracking-tight text-[var(--sawt-text)]">
+                  <span className="font-en text-base font-extrabold tracking-tight text-[var(--sawt-text)]">
                     Sawt Flow
                   </span>
-                  <GlassBadge
-                    className="bg-[#FF421C] [&.rounded-full]:bg-[#FF421C] text-white"
-                    dotColor="#FFFFFF"
-                  >
-                    v1.6
-                  </GlassBadge>
+                  <span className="font-mono-code inline-flex items-center rounded-full bg-[#FF421C] px-2.5 py-0.5 text-[11px] font-bold tracking-tight text-white">
+                    v1.9 beta
+                  </span>
                 </div>
               </div>
 
@@ -199,6 +196,8 @@ export default function App() {
                 <GlassButton
                   size="md"
                   material="tinted"
+                  pull={false}
+                  tempo="quick"
                   data-testid="theme-toggle"
                   aria-label={
                     theme === 'dark'
@@ -217,6 +216,8 @@ export default function App() {
                 <GlassButton
                   size="md"
                   material="tinted"
+                  pull={false}
+                  tempo="quick"
                   data-testid="lang-toggle"
                   className="bg-[#EAE4E1] text-[#161210] dark:bg-[#231D1B] dark:text-white"
                   onClick={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
@@ -228,10 +229,12 @@ export default function App() {
                   asChild
                   size="md"
                   material="tinted"
+                  pull={false}
+                  tempo="quick"
                   className="bg-[#FF421C] text-white"
                   icon={<HugeiconsIcon icon={Download01Icon} />}
                 >
-                  <a href="#download">{isAr ? 'تحميل التطبيق' : 'Download'}</a>
+                  <a href="#download">{isAr ? 'تحميل النسخة' : 'Download'}</a>
                 </GlassButton>
               </div>
             </div>
@@ -289,47 +292,46 @@ export default function App() {
 
               <div className="relative z-10 grid items-center gap-10 lg:grid-cols-[1.12fr_0.88fr]">
                 <div className="space-y-6">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-white/25 bg-black/25 px-3.5 py-1.5 text-xs font-semibold text-white">
-                    <span className="size-2 rounded-full bg-white" />
-                    <span>
-                      {isAr
-                        ? 'بديل Wispr Flow الأوفلاين · Liquid Glass · سعودي + إنجليزي + 14 لغة'
-                        : '100% Offline Wispr Flow · Liquid Glass · Saudi Arabic, English & 14 Languages'}
-                    </span>
-                  </div>
+                  <p className="font-mono-code text-xs font-semibold tracking-wide text-white/80">
+                    {isAr
+                      ? 'نسخة خاصة للتجربة · أوفلاين 100% · عربي سعودي + إنجليزي + 14 لغة'
+                      : 'PRIVATE BETA · 100% OFFLINE · SAUDI ARABIC, ENGLISH & 14 LANGUAGES'}
+                  </p>
 
                   <h1 className="text-4xl font-extrabold leading-[1.16] tracking-tight text-white sm:text-5xl">
                     {isAr ? (
                       <>
                         تكلّم بطبيعتك…
                         <br />
-                        <span className="text-white/95">وصَوت يكتب عنك في كل تطبيق</span>
+                        <span className="text-white/95">و Sawt Flow يكتب عنك في كل تطبيق</span>
                       </>
                     ) : (
                       <>
                         Speak naturally.
                         <br />
-                        <span className="text-white/95">Type instantly in any app.</span>
+                        <span className="text-white/95">Sawt Flow types in any app.</span>
                       </>
                     )}
                   </h1>
 
                   <p className="max-w-xl text-base leading-relaxed text-white/90 sm:text-lg">
                     {isAr
-                      ? 'حمّل التطبيق للويندوز أو الأندرويد، ومن داخل التطبيق ينزل نموذج Cohere Transcribe 2.0 الأوفلاين تلقائياً. في الكمبيوتر اضغط Ctrl+Win، وفي الجوال تظهر الفقاعة الزجاجية تلقائياً فوق الكيبورد.'
-                      : 'Download Sawt Flow for Windows or Android. The offline Cohere Transcribe 2.0 model downloads inside the app once — press Ctrl+Win on PC or tap the Liquid Glass bubble above your phone keyboard.'}
+                      ? 'حمّل التطبيق للأندرويد أو الويندوز، ومن داخل التطبيق ينزل نموذج Cohere Transcribe 2.0 الأوفلاين بضغطة واحدة. في الكمبيوتر اضغط Ctrl+Win، وفي الجوال تظهر الفقاعة الزجاجية تلقائياً فوق الكيبورد.'
+                      : 'Download Sawt Flow for Android or Windows. The offline Cohere Transcribe 2.0 model downloads inside the app once — press Ctrl+Win on PC or tap the Liquid Glass bubble above your keyboard.'}
                   </p>
 
-                  {/* Primary 48px Uniform Download Row (size="lg", gap-3 >= 8px) */}
+                  {/* Primary 48px Uniform Download Row (crisp pull=false WebGL2 Liquid Glass) */}
                   <div id="download" className="flex flex-wrap items-center gap-3 pt-1">
                     <GlassButton
                       asChild
                       size="lg"
                       material="clear"
-                      icon={<HugeiconsIcon icon={LaptopIcon} />}
+                      pull={false}
+                      tempo="quick"
+                      icon={<HugeiconsIcon icon={SmartPhone01Icon} />}
                     >
-                      <a href={WIN_DOWNLOAD_URL}>
-                        {isAr ? 'تحميل للويندوز (.exe)' : 'Download Windows (.exe)'}
+                      <a href={ANDROID_DOWNLOAD_URL} target="_blank" rel="noreferrer">
+                        {isAr ? 'أندرويد APK (1.9.0-beta)' : 'Android APK (1.9.0-beta)'}
                       </a>
                     </GlassButton>
 
@@ -337,11 +339,13 @@ export default function App() {
                       asChild
                       size="lg"
                       material="tinted"
+                      pull={false}
+                      tempo="quick"
                       className="bg-[#161110] text-white"
-                      icon={<HugeiconsIcon icon={SmartPhone01Icon} />}
+                      icon={<HugeiconsIcon icon={LaptopIcon} />}
                     >
-                      <a href={ANDROID_DOWNLOAD_URL}>
-                        {isAr ? 'تحميل للأندرويد (.apk)' : 'Download Android (.apk)'}
+                      <a href={WIN_DOWNLOAD_URL} target="_blank" rel="noreferrer">
+                        {isAr ? 'ويندوز (.exe)' : 'Windows (.exe)'}
                       </a>
                     </GlassButton>
                   </div>
@@ -349,23 +353,21 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-4 text-xs text-white/85">
                     <span className="inline-flex items-center gap-1.5">
                       <HugeiconsIcon icon={Shield01Icon} size={14} />
-                      {isAr ? 'مجاني ومفتوح المصدر' : 'Free & Open Source'}
+                      {isAr ? 'خصوصية كاملة على جهازك' : '100% On-Device Private'}
                     </span>
                     <span>•</span>
                     <span className="inline-flex items-center gap-1.5">
                       <HugeiconsIcon icon={ZapIcon} size={14} />
-                      {isAr ? 'يعمل 100% بدون إنترنت' : '100% Offline Private'}
+                      {isAr ? 'يعمل بدون إنترنت أو اشتراك' : 'Zero Cloud · Zero Subscription'}
                     </span>
                     <span>•</span>
                     <a
-                      href={GITHUB_RELEASES}
+                      href={HF_NANO_URL}
                       target="_blank"
                       rel="noreferrer"
                       className="font-semibold text-white underline underline-offset-4 hover:text-white/80"
                     >
-                      {isAr
-                        ? 'نسخ macOS و Linux (.dmg / .AppImage)'
-                        : 'macOS & Linux (.dmg / .AppImage)'}
+                      {isAr ? 'نموذج Nano 450M GGUF' : 'Nano 450M GGUF Model'}
                     </a>
                   </div>
                 </div>
@@ -376,7 +378,7 @@ export default function App() {
                   <div className="mb-4 flex items-center justify-between gap-2">
                     <GlassTabs
                       key={lang}
-                      aria-label={isAr ? 'معاينة صَوت' : 'Sawt Preview'}
+                      aria-label={isAr ? 'معاينة Sawt Flow' : 'Sawt Flow Preview'}
                       size="md"
                       value={stageTab}
                       onValueChange={(v) => setStageTab(v as 'mascot' | 'video')}
@@ -414,6 +416,8 @@ export default function App() {
                       <GlassButton
                         size="md"
                         material="tinted"
+                        pull={false}
+                        tempo="quick"
                         className="bg-[#28201E] text-white"
                         icon={<HugeiconsIcon icon={SparklesIcon} />}
                         onClick={cycleMood}
@@ -446,7 +450,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={cycleMood}
-                        aria-label="Animate Sawt Mascot"
+                        aria-label="Animate Sawt Flow Mascot"
                         className="relative z-10 cursor-pointer transition-transform duration-150 hover:scale-[1.03] active:scale-[0.97]"
                       >
                         <SawtMascot
@@ -510,7 +514,7 @@ export default function App() {
                           ? 'حرّك الماوس — العيون تتابعك وتومض!'
                           : 'Move cursor — eyes track & blink!'
                         : isAr
-                          ? 'عرض إطلاق صَوت فلو الرسمي'
+                          ? 'عرض إطلاق Sawt Flow الرسمي'
                           : 'Official Sawt Flow launch clip'}
                     </span>
                     <a
@@ -612,6 +616,8 @@ export default function App() {
                 <GlassButton
                   size="md"
                   material="tinted"
+                  pull={false}
+                  tempo="quick"
                   className="bg-[#FF421C] text-white"
                   onClick={toggleSample}
                   icon={<HugeiconsIcon icon={isPlaying ? PauseIcon : PlayIcon} />}

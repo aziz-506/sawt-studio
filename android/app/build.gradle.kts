@@ -13,8 +13,8 @@ android {
         applicationId = "dev.sawtstudio.flow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.8.0-beta"
+        versionCode = 20
+        versionName = "1.9.0-beta"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

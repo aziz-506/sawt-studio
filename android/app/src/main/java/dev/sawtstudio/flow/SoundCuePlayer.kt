@@ -66,46 +66,39 @@ object SoundCuePlayer {
 
                 val dir = File(context.cacheDir, "sawt_cues_$CACHE_VERSION").apply { mkdirs() }
 
-                // Start dictation: warm soft felt-damped 2-note fifth (D5 -> A5, 36ms spacing)
-                idStart = sp.load(ensureCueFile(dir, "start.wav") {
-                    synthTwoToneAcoustic(
-                        f1 = 587.33, f2 = 880.0,
-                        gapMs = 36, decay1Ms = 38.0, decay2Ms = 58.0,
-                        gain1 = 0.16, gain2 = 0.19, lpfHz = 1750.0
-                    )
-                }.absolutePath, 1)
+                // Studio ElevenLabs UI SFX bundled in res/raw/ (zero-padded 44.1kHz mono WAV) with synth fallback
+                idStart = runCatching { sp.load(context, R.raw.sfx_start, 1) }.getOrDefault(0)
+                if (idStart == 0) {
+                    idStart = sp.load(ensureCueFile(dir, "start.wav") {
+                        synthTwoToneAcoustic(
+                            f1 = 587.33, f2 = 880.0,
+                            gapMs = 36, decay1Ms = 38.0, decay2Ms = 58.0,
+                            gain1 = 0.16, gain2 = 0.19, lpfHz = 1750.0
+                        )
+                    }.absolutePath, 1)
+                }
 
-                // Finish / Done: soft warm downward close (A5 -> F#5, 28ms spacing, ultra-subtle)
-                idConfirm = sp.load(ensureCueFile(dir, "confirm.wav") {
-                    synthTwoToneAcoustic(
-                        f1 = 783.99, f2 = 587.33,
-                        gapMs = 26, decay1Ms = 30.0, decay2Ms = 46.0,
-                        gain1 = 0.14, gain2 = 0.16, lpfHz = 1600.0
-                    )
-                }.absolutePath, 1)
+                idConfirm = runCatching { sp.load(context, R.raw.sfx_confirm, 1) }.getOrDefault(0)
+                if (idConfirm == 0) {
+                    idConfirm = sp.load(ensureCueFile(dir, "confirm.wav") {
+                        synthTwoToneAcoustic(
+                            f1 = 783.99, f2 = 587.33,
+                            gapMs = 26, decay1Ms = 30.0, decay2Ms = 46.0,
+                            gain1 = 0.14, gain2 = 0.16, lpfHz = 1600.0
+                        )
+                    }.absolutePath, 1)
+                }
 
-                // Cancel: ultra-soft muted low felt tap (G3 196 Hz, 28ms decay)
-                idCancel = sp.load(ensureCueFile(dir, "cancel.wav") {
-                    synthSingleFeltTap(freqHz = 220.0, decayMs = 26.0, gain = 0.18, lpfHz = 900.0)
-                }.absolutePath, 1)
+                idCancel = runCatching { sp.load(context, R.raw.sfx_cancel, 1) }.getOrDefault(0)
+                if (idCancel == 0) {
+                    idCancel = sp.load(ensureCueFile(dir, "cancel.wav") {
+                        synthSingleFeltTap(freqHz = 220.0, decayMs = 26.0, gain = 0.18, lpfHz = 900.0)
+                    }.absolutePath, 1)
+                }
 
-                // Snooze: calm muted low fifth (D4 -> A3)
-                idSnooze = sp.load(ensureCueFile(dir, "snooze.wav") {
-                    synthTwoToneAcoustic(
-                        f1 = 392.0, f2 = 293.66,
-                        gapMs = 44, decay1Ms = 42.0, decay2Ms = 64.0,
-                        gain1 = 0.13, gain2 = 0.14, lpfHz = 1100.0
-                    )
-                }.absolutePath, 1)
-
-                // Wake: soft subtle warm fifth (D4 -> A4)
-                idWake = sp.load(ensureCueFile(dir, "wake.wav") {
-                    synthTwoToneAcoustic(
-                        f1 = 440.0, f2 = 659.25,
-                        gapMs = 38, decay1Ms = 36.0, decay2Ms = 54.0,
-                        gain1 = 0.14, gain2 = 0.16, lpfHz = 1500.0
-                    )
-                }.absolutePath, 1)
+                // Snooze & Wake reuse the cohesive subtle cancel / start studio family
+                idSnooze = idCancel
+                idWake = idStart
 
                 soundPool = sp
                 initialized = true
@@ -116,7 +109,7 @@ object SoundCuePlayer {
         }
     }
 
-    private fun playSoundId(context: Context, soundIdProvider: () -> Int, volume: Float = 0.45f) {
+    private fun playSoundId(context: Context, soundIdProvider: () -> Int, volume: Float = 0.65f) {
         if (!DictationVault.isSoundCuesEnabled(context)) return
         val sp = ensurePool(context.applicationContext ?: context) ?: return
         val id = soundIdProvider()
@@ -129,12 +122,12 @@ object SoundCuePlayer {
 
     fun playStart(context: Context) {
         if (DictationVault.isHapticsEnabled(context)) vibrate(context, isStrong = false)
-        playSoundId(context, { idStart }, volume = 0.44f)
+        playSoundId(context, { idStart }, volume = 0.68f)
     }
 
     fun playConfirm(context: Context) {
         if (DictationVault.isHapticsEnabled(context)) vibrate(context, isStrong = true)
-        playSoundId(context, { idConfirm }, volume = 0.40f)
+        playSoundId(context, { idConfirm }, volume = 0.66f)
     }
 
     /**
@@ -147,7 +140,7 @@ object SoundCuePlayer {
 
     fun playCancel(context: Context) {
         if (DictationVault.isHapticsEnabled(context)) vibrate(context, isStrong = false)
-        playSoundId(context, { idCancel }, volume = 0.36f)
+        playSoundId(context, { idCancel }, volume = 0.62f)
     }
 
     fun playSnapTick(context: Context) {

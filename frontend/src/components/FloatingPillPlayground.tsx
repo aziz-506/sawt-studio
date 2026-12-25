@@ -25,7 +25,7 @@ import { Switch } from '@/components/liquid-glass/controls/Switch';
 import { toast } from '@/components/liquid-glass/glass-toast';
 import { SawtMascot } from '@/components/SawtMascot';
 
-export type PillState = 'idle' | 'recording' | 'transcribing' | 'snoozed';
+export type PillState = 'idle' | 'recording' | 'transcribing' | 'undo' | 'snoozed';
 type GlassPreset = 'auto' | 'clear' | 'obsidian' | 'vermilion';
 type DockEdge = 'left' | 'right';
 
@@ -39,17 +39,17 @@ const DEFAULT_OPACITY = 62;
 const DEFAULT_REFRACTION = 65;
 const EDGE_PAD = 14;
 
-const EQ_DOT_DELAYS_MS = [0, 120, 260, 80, 340, 180, 420, 100, 300, 200, 60];
-const EQ_DOT_HEIGHTS_PX = [8, 12, 16, 11, 20, 24, 19, 13, 17, 11, 8];
+const EQ_DOT_DELAYS_MS = [0, 110, 240, 70, 310, 150, 280, 90, 210];
+const EQ_DOT_HEIGHTS_PX = [8, 12, 17, 13, 21, 16, 18, 11, 8];
 const SHIMMER_DELAYS_MS = [0, 140, 280, 420, 560];
 
 const DICTATED_SAMPLES = [
   {
-    ar: 'أبشر طال عمرك، جهزت عرض Sawt Flow v1.6 بالزجاج السائل وبأرسله لك الحين.',
-    en: 'Got it — Sawt Flow v1.6 with real Liquid Glass is ready, sending it over now.',
+    ar: 'أبشر طال عمرك، جهزت نسخة Sawt Flow بالزجاج السائل وبأرسلها لك الحين.',
+    en: 'Got it — Sawt Flow with real Liquid Glass is ready, sending it over now.',
   },
   {
-    ar: 'الموعد بكرة الساعة 10 الصباح في الرياض، والترجمة شغالة 100% أوفلاين.',
+    ar: 'الموعد بكرة الساعة 10 الصباح في الرياض، والإملاء شغال 100% أوفلاين.',
     en: 'Meeting is tomorrow at 10 AM in Riyadh — 100% offline Saudi & English dictation.',
   },
   {
@@ -57,6 +57,75 @@ const DICTATED_SAMPLES = [
     en: 'Snoozed the bubble for 15 min while reading — double-shake brings it right back.',
   },
 ];
+
+let sharedAudioCtx: AudioContext | null = null;
+const preloadedSfx: Partial<Record<'start' | 'confirm' | 'cancel', HTMLAudioElement>> = {};
+
+function playFeltAcousticCue(kind: 'start' | 'confirm' | 'cancel') {
+  if (typeof window === 'undefined') return;
+  try {
+    let el = preloadedSfx[kind];
+    if (!el) {
+      el = new Audio(`./sfx/${kind}.mp3`);
+      el.preload = 'auto';
+      el.volume = kind === 'cancel' ? 0.55 : 0.65;
+      preloadedSfx[kind] = el;
+    }
+    el.currentTime = 0;
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => playSynthFallback(kind));
+    }
+    return;
+  } catch {
+    playSynthFallback(kind);
+  }
+}
+
+function playSynthFallback(kind: 'start' | 'confirm' | 'cancel') {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+    if (sharedAudioCtx.state === 'suspended') void sharedAudioCtx.resume();
+    const ctx = sharedAudioCtx;
+    const now = ctx.currentTime;
+
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.Q.value = 0.707;
+    lpf.frequency.value = kind === 'cancel' ? 900 : kind === 'confirm' ? 1600 : 1750;
+    lpf.connect(ctx.destination);
+
+    const strike = (freq: number, delaySec: number, decaySec: number, gainPeak: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + delaySec);
+      gain.gain.setValueAtTime(0.0001, now + delaySec);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + delaySec + 0.0045);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + delaySec + decaySec);
+      osc.connect(gain);
+      gain.connect(lpf);
+      osc.start(now + delaySec);
+      osc.stop(now + delaySec + decaySec + 0.02);
+    };
+
+    if (kind === 'start') {
+      strike(587.33, 0, 0.09, 0.065);
+      strike(880.0, 0.036, 0.13, 0.075);
+    } else if (kind === 'confirm') {
+      strike(783.99, 0, 0.075, 0.055);
+      strike(587.33, 0.026, 0.11, 0.065);
+    } else {
+      strike(220.0, 0, 0.065, 0.06);
+    }
+  } catch {
+    // Audio playback optional when blocked by browser autoplay policy
+  }
+}
 
 function formatCountdown(totalSeconds: number): string {
   const safe = Math.max(0, Math.floor(totalSeconds));
@@ -80,6 +149,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
 
   const [snoozeSecondsLeft, setSnoozeSecondsLeft] = useState<number>(0);
   const [dictationIndex, setDictationIndex] = useState<number>(0);
+  const [prevDictationIndex, setPrevDictationIndex] = useState<number>(0);
   const [hasNewDictation, setHasNewDictation] = useState<boolean>(false);
 
   // Logical edge dock + vertical position (survives stage resize & pill width morphs cleanly)
@@ -94,6 +164,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
   const posRef = useRef<{ x: number; y: number }>({ x: 340, y: 214 });
   const snapRafRef = useRef<number>(0);
   const confirmTimerRef = useRef<number | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
 
   const dragRef = useRef<{
     active: boolean;
@@ -115,10 +186,14 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
     overTarget: false,
   });
 
-  const clearConfirmTimer = useCallback(() => {
+  const clearTimers = useCallback(() => {
     if (confirmTimerRef.current !== null) {
       window.clearTimeout(confirmTimerRef.current);
       confirmTimerRef.current = null;
+    }
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
     }
   }, []);
 
@@ -131,13 +206,14 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
 
   const enterSnooze = useCallback(
     (minutes = 15) => {
-      clearConfirmTimer();
+      clearTimers();
       cancelSnapSpring();
       setIsDragging(false);
       setShowSnoozeTarget(false);
       setOverSnoozeTarget(false);
       setSnoozeSecondsLeft(minutes * 60);
       setPillState('snoozed');
+      playFeltAcousticCue('cancel');
       toast.info(
         isAr ? `تم إخفاء الفقاعة لمدة ${minutes} دقيقة` : `Pill snoozed for ${minutes} min`,
         {
@@ -147,49 +223,68 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
         },
       );
     },
-    [cancelSnapSpring, clearConfirmTimer, isAr],
+    [cancelSnapSpring, clearTimers, isAr],
   );
 
   const wakeFromSnooze = useCallback(() => {
-    clearConfirmTimer();
+    clearTimers();
     setSnoozeSecondsLeft(0);
     setPillState('idle');
     setIsIdleShrunk(false);
-    toast.success(isAr ? 'عادت فقاعة صَوت فلو للعمل' : 'Sawt Flow pill is back');
-  }, [clearConfirmTimer, isAr]);
+    playFeltAcousticCue('start');
+    toast.success(isAr ? 'عادت فقاعة Sawt Flow للعمل' : 'Sawt Flow pill is back');
+  }, [clearTimers, isAr]);
 
   const selectState = useCallback(
     (next: PillState) => {
-      clearConfirmTimer();
+      clearTimers();
       setIsIdleShrunk(false);
       if (next === 'snoozed') {
         enterSnooze(15);
         return;
       }
+      if (next === 'recording') {
+        playFeltAcousticCue('start');
+      }
       setSnoozeSecondsLeft(0);
       setPillState(next);
     },
-    [clearConfirmTimer, enterSnooze],
+    [clearTimers, enterSnooze],
   );
 
   const handleConfirmRecording = useCallback(() => {
-    clearConfirmTimer();
+    clearTimers();
+    playFeltAcousticCue('confirm');
     setPillState('transcribing');
     confirmTimerRef.current = window.setTimeout(() => {
       confirmTimerRef.current = null;
-      setDictationIndex((prev) => (prev + 1) % DICTATED_SAMPLES.length);
+      setDictationIndex((prev) => {
+        setPrevDictationIndex(prev);
+        return (prev + 1) % DICTATED_SAMPLES.length;
+      });
       setHasNewDictation(true);
-      setPillState('idle');
-      toast.success(
-        isAr ? 'تم الإدراج بنجاح في المحادثة (10ms)' : 'Dictation inserted into chat (10ms)',
-      );
-    }, 1400);
-  }, [clearConfirmTimer, isAr]);
+      setPillState('undo');
+      undoTimerRef.current = window.setTimeout(() => {
+        undoTimerRef.current = null;
+        setPillState('idle');
+      }, 3800);
+    }, 950);
+  }, [clearTimers]);
+
+  const handleUndoInsertion = useCallback(() => {
+    clearTimers();
+    playFeltAcousticCue('cancel');
+    setDictationIndex(prevDictationIndex);
+    setHasNewDictation(false);
+    setPillState('idle');
+    toast.info(isAr ? 'تم التراجع عن آخر إدراج' : 'Reverted last dictation');
+  }, [clearTimers, isAr, prevDictationIndex]);
 
   const handleCancelRecording = useCallback(() => {
-    clearConfirmTimer();
+    clearTimers();
+    playFeltAcousticCue('cancel');
     setPillState('idle');
-  }, [clearConfirmTimer]);
+  }, [clearTimers]);
 
   const resetDefaults = useCallback(() => {
     setBlurPct(DEFAULT_BLUR);
@@ -230,10 +325,10 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
 
   useEffect(() => {
     return () => {
-      clearConfirmTimer();
+      clearTimers();
       cancelSnapSpring();
     };
-  }, [clearConfirmTimer, cancelSnapSpring]);
+  }, [clearTimers, cancelSnapSpring]);
 
   // Clamp and place handle from logical (dockEdge, yPx) on mount, resize, or pill width morph
   const syncHandlePosition = useCallback(() => {
@@ -243,7 +338,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
 
     const stageW = stage.clientWidth;
     const stageH = stage.clientHeight;
-    const handleW = handle.offsetWidth || (pillState === 'recording' ? 212 : 44);
+    const handleW = handle.offsetWidth || (pillState === 'recording' ? 174 : pillState === 'undo' ? 106 : 44);
     const handleH = handle.offsetHeight || 44;
 
     const maxX = Math.max(EDGE_PAD, stageW - handleW - EDGE_PAD);
@@ -275,7 +370,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
   // Pointer drag + damped harmonic spring edge-snapping + bottom-center snooze capture
   const onHandlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    // Allow direct clicks on Confirm / Cancel circles without hijacking their click event
+    // Allow direct clicks on Confirm / Cancel / Undo buttons without hijacking their click event
     if ((e.target as HTMLElement).closest('[data-pill-action]')) return;
 
     const handle = handleRef.current;
@@ -445,7 +540,6 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
     if (glassPreset === 'obsidian') return '#1C1716';
     if (glassPreset === 'vermilion') return '#FF421C';
     if (glassPreset === 'clear') return '#FFFFFF';
-    // Auto adapts naturally like Wispr S3/S5 translucent frosted glass
     return lightStage ? '#FFFFFF' : '#F4EFEA';
   }, [glassPreset, lightStage]);
 
@@ -473,7 +567,6 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
       caustic: 0.9,
       cursorLight: true,
       mirror: 1.0,
-      // Intentionally omit optics.dark.tint so live tintVal drives BOTH Dark & Light modes
       dark: {
         tintColor: resolvedTintHex,
         borderColor: resolvedBorderHex,
@@ -506,19 +599,19 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
             <HugeiconsIcon icon={SlidersHorizontalIcon} size={14} />
             <span>
               {isAr
-                ? 'مختبر الزجاج السائل التفاعلي · WebGL2 حقيقي'
-                : 'Interactive Liquid Glass Lab · Real WebGL2 Optics'}
+                ? 'مختبر الزجاج السائل التفاعلي · مطابق لـ Android 1.9.0-beta'
+                : 'Interactive Liquid Glass Lab · Matches Android 1.9.0-beta'}
             </span>
           </div>
           <h2 className="text-2xl font-extrabold tracking-tight text-[var(--sawt-text)] sm:text-3xl">
             {isAr
-              ? 'جرّب فقاعة صَوت فلو — اسحبها، سجّل، وعدّل الزجاج لحظياً'
-              : 'Try the Sawt Flow Pill — Drag, Dictate & Tune Glass Live'}
+              ? 'جرّب فقاعة Sawt Flow — اسحب، سجّل، تراجع، وعدّل الزجاج لحظياً'
+              : 'Try Sawt Flow Live — Drag, Dictate, Undo & Tune Glass'}
           </h2>
           <p className="text-sm leading-relaxed text-[var(--sawt-muted)] sm:text-[15px]">
             {isAr
-              ? 'اسحب الفقاعة بحرية لأي طرف بدون أي مربعات زرقاء، اسحبها للأسفل لإخفائها 15 دقيقة، أو اضغطها لترى شريط التسجيل المضغوط من 3 قطع منفصلة.'
-              : 'Drag the pill freely to either edge with zero boxy blue guides, drop it at bottom-center for a 15-minute snooze, or tap it to morph into the compact 3-piece recording HUD.'}
+              ? 'اسحب الفقاعة بحرية لأي طرف، اسحبها للأسفل لنوم 15 دقيقة، أو اضغطها لتجرّب ترتيب Wispr الدقيق (× إلغاء يسار · موجة صافية · ✓ تأكيد يمين) مع كبسولة التراجع الزجاجية في نفس المكان.'
+              : 'Drag freely to either edge, drop at bottom-center for 15-min snooze, or tap to test the exact Wispr layout (× Cancel left · pure 9-bar wave · ✓ Done right) and in-place frosted glass Undo pill.'}
           </p>
         </div>
 
@@ -532,7 +625,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
 
       {/* Main 2-Column Playground Layout */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.24fr_0.96fr]">
-        {/* Left: Rich Colorful Simulated App Stage */}
+        {/* Left: Warm Brand-Aligned Simulated App Stage (Zero Purple, Zero Grid Cliché) */}
         <div
           ref={stageRef}
           data-testid="floating-pill-stage"
@@ -540,17 +633,17 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
           className={`relative min-h-[456px] overflow-hidden rounded-[28px] border sm:min-h-[488px] ${
             lightStage
               ? 'border-[#E3DAD5] bg-[#F5F1EE] text-[#161210]'
-              : 'border-white/12 bg-[#110E11] text-white'
+              : 'border-white/12 bg-[#120F0E] text-white'
           }`}
         >
-          {/* Pure-DOM Vibrant Radial Orbs (visible to dom-snapshot.ts for rich WebGL2 refraction) */}
+          {/* Warm Multi-Tone Editorial Depth Lights for Authentic Liquid Glass Refraction */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -top-20 -left-14 h-72 w-72 rounded-full"
             style={{
               background: lightStage
-                ? 'radial-gradient(circle, rgba(255,66,28,0.42) 0%, rgba(255,122,69,0.18) 52%, transparent 74%)'
-                : 'radial-gradient(circle, rgba(255,66,28,0.68) 0%, rgba(255,122,69,0.22) 52%, transparent 74%)',
+                ? 'radial-gradient(circle, rgba(255,66,28,0.34) 0%, rgba(255,122,69,0.14) 52%, transparent 74%)'
+                : 'radial-gradient(circle, rgba(255,66,28,0.52) 0%, rgba(255,122,69,0.16) 52%, transparent 74%)',
             }}
           />
           <div
@@ -558,8 +651,8 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
             className="pointer-events-none absolute -top-12 -right-12 h-72 w-72 rounded-full"
             style={{
               background: lightStage
-                ? 'radial-gradient(circle, rgba(124,58,237,0.34) 0%, rgba(168,85,247,0.14) 54%, transparent 74%)'
-                : 'radial-gradient(circle, rgba(124,58,237,0.58) 0%, rgba(168,85,247,0.22) 52%, transparent 74%)',
+                ? 'radial-gradient(circle, rgba(217,119,6,0.26) 0%, rgba(245,158,11,0.10) 54%, transparent 74%)'
+                : 'radial-gradient(circle, rgba(217,119,6,0.36) 0%, rgba(245,158,11,0.12) 54%, transparent 74%)',
             }}
           />
           <div
@@ -567,8 +660,8 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
             className="pointer-events-none absolute top-1/2 -left-16 h-64 w-64 -translate-y-1/2 rounded-full"
             style={{
               background: lightStage
-                ? 'radial-gradient(circle, rgba(5,150,105,0.32) 0%, rgba(52,211,153,0.14) 52%, transparent 74%)'
-                : 'radial-gradient(circle, rgba(5,150,105,0.52) 0%, rgba(52,211,153,0.18) 52%, transparent 74%)',
+                ? 'radial-gradient(circle, rgba(16,185,129,0.24) 0%, rgba(52,211,153,0.10) 52%, transparent 74%)'
+                : 'radial-gradient(circle, rgba(16,185,129,0.34) 0%, rgba(52,211,153,0.12) 52%, transparent 74%)',
             }}
           />
           <div
@@ -576,58 +669,47 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
             className="pointer-events-none absolute -right-10 -bottom-16 h-72 w-72 rounded-full"
             style={{
               background: lightStage
-                ? 'radial-gradient(circle, rgba(245,158,11,0.36) 0%, rgba(255,66,28,0.14) 54%, transparent 74%)'
-                : 'radial-gradient(circle, rgba(245,158,11,0.55) 0%, rgba(255,66,28,0.24) 52%, transparent 74%)',
+                ? 'radial-gradient(circle, rgba(245,158,11,0.28) 0%, rgba(255,66,28,0.12) 54%, transparent 74%)'
+                : 'radial-gradient(circle, rgba(245,158,11,0.40) 0%, rgba(255,66,28,0.18) 52%, transparent 74%)',
             }}
           />
 
-          {/* Crisp Inline SVG Grid + Acoustic Curves (natively painted by dom-snapshot so bezel bends lines!) */}
+          {/* Subtle Acoustic Contour Curves (no grid lines!) */}
           <svg
             aria-hidden="true"
             className="pointer-events-none absolute inset-0 h-full w-full"
             viewBox="0 0 640 488"
             preserveAspectRatio="none"
           >
-            <defs>
-              <pattern id="sawt-stage-grid" width="32" height="32" patternUnits="userSpaceOnUse">
-                <path
-                  d="M 32 0 L 0 0 0 32"
-                  fill="none"
-                  stroke={lightStage ? 'rgba(22,18,16,0.08)' : 'rgba(255,255,255,0.08)'}
-                  strokeWidth="1"
-                />
-              </pattern>
-            </defs>
-            <rect width="640" height="488" fill="url(#sawt-stage-grid)" />
             <path
               d="M 0 320 Q 160 250 320 305 T 640 275"
               fill="none"
-              stroke={lightStage ? 'rgba(255,66,28,0.26)' : 'rgba(255,130,96,0.32)'}
-              strokeWidth="2"
+              stroke={lightStage ? 'rgba(255,66,28,0.20)' : 'rgba(255,130,96,0.24)'}
+              strokeWidth="1.8"
             />
             <path
-              d="M 0 180 Q 180 230 350 165 T 640 198"
+              d="M 0 185 Q 190 230 360 168 T 640 198"
               fill="none"
-              stroke={lightStage ? 'rgba(124,58,237,0.22)' : 'rgba(167,139,250,0.28)'}
-              strokeWidth="1.6"
+              stroke={lightStage ? 'rgba(217,119,6,0.18)' : 'rgba(245,158,11,0.20)'}
+              strokeWidth="1.4"
             />
           </svg>
 
-          {/* Realistic Bilingual Saudi Chat / Notes Mock App Content (sits under the z-20 floating pill) */}
+          {/* Realistic Bilingual Saudi Chat Mock App Content (sits under the z-20 floating pill) */}
           <div className="pointer-events-none relative z-10 flex h-full min-h-[456px] flex-col justify-between p-4 select-none sm:min-h-[488px] sm:p-5">
             {/* Mock Phone Top Header */}
             <div
               className={`flex items-center justify-between rounded-2xl border px-3.5 py-2.5 ${
                 lightStage
-                  ? 'border-black/8 bg-white/88 text-[#161210]'
-                  : 'border-white/10 bg-[#1B161A]/88 text-white'
+                  ? 'border-black/8 bg-white/90 text-[#161210]'
+                  : 'border-white/10 bg-[#1B1716]/90 text-white'
               }`}
             >
               <div className="flex items-center gap-2.5">
                 <div
                   className="flex size-9 items-center justify-center rounded-full text-xs font-extrabold text-white"
                   style={{
-                    background: 'linear-gradient(135deg, #FF421C 0%, #7C3AED 100%)',
+                    background: 'linear-gradient(135deg, #FF421C 0%, #B8240A 100%)',
                   }}
                 >
                   {isAr ? 'يج' : 'YJ'}
@@ -638,7 +720,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] opacity-75">
                     <span className="inline-block size-1.5 rounded-full bg-emerald-400" />
-                    <span>{isAr ? 'متصل الآن · رسائل صَوت' : 'Online · Sawt Chat'}</span>
+                    <span>{isAr ? 'متصل الآن · رسائل مباشرة' : 'Online · Direct Messages'}</span>
                   </div>
                 </div>
               </div>
@@ -660,13 +742,17 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                       ? isAr
                         ? 'يحوّل…'
                         : 'Transcribing'
-                      : pillState === 'snoozed'
+                      : pillState === 'undo'
                         ? isAr
-                          ? 'نائم'
-                          : 'Snoozed'
-                        : isAr
-                          ? 'جاهز'
-                          : 'Ready'}
+                          ? 'تم الإدراج'
+                          : 'Inserted'
+                        : pillState === 'snoozed'
+                          ? isAr
+                            ? 'نائم'
+                            : 'Snoozed'
+                          : isAr
+                            ? 'جاهز'
+                            : 'Ready'}
                 </span>
               </div>
             </div>
@@ -678,7 +764,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                 className={`max-w-[82%] self-start rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
                   lightStage
                     ? 'border-black/8 bg-white/92 text-[#161210]'
-                    : 'border-white/10 bg-[#221D24]/92 text-white'
+                    : 'border-white/10 bg-[#211C1B]/92 text-white'
                 }`}
               >
                 <div className="mb-1 flex items-center gap-2 text-[11px] font-bold text-[#FF421C]">
@@ -687,16 +773,16 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                 </div>
                 <p>
                   {isAr
-                    ? 'أبشر يا غالي، ارسل لي ملخص اجتماع صَوت فلو بصوتك قبل نرفع التحديث 👌'
-                    : 'Hey! Send me the Sawt Flow sprint summary by voice before we ship v1.6 👌'}
+                    ? 'أبشر يا غالي، ارسل لي ملخص تحديث Sawt Flow بصوتك قبل نعتمد النسخة 👌'
+                    : 'Hey! Send me the Sawt Flow update summary by voice before we ship 👌'}
                 </p>
               </div>
 
-              {/* Outgoing colorful gradient message (gives super vivid color refraction under the pill!) */}
+              {/* Outgoing warm vermilion message (rich brand color refraction under the pill) */}
               <div
                 className="max-w-[82%] self-end rounded-2xl px-4 py-3 text-sm leading-relaxed text-white"
                 style={{
-                  background: 'linear-gradient(135deg, #FF421C 0%, #D92B4B 58%, #6D28D9 100%)',
+                  background: 'linear-gradient(135deg, #FF421C 0%, #D93010 58%, #9A1E08 100%)',
                 }}
               >
                 <p className="font-medium">
@@ -710,9 +796,9 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                 </div>
               </div>
 
-              {/* Third message showing live dictated output when user confirms recording */}
+              {/* Third message showing live dictated output & revertible via in-place Undo */}
               <div
-                className={`max-w-[86%] self-end rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
+                className={`max-w-[86%] self-end rounded-2xl border px-4 py-3 text-sm leading-relaxed transition-colors ${
                   hasNewDictation
                     ? 'border-[#FF421C]/50 bg-[#FF421C]/18'
                     : lightStage
@@ -725,11 +811,11 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                   <span className={lightStage ? 'text-[#161210]' : 'text-emerald-300'}>
                     {hasNewDictation
                       ? isAr
-                        ? 'تم الإدراج الآن عبر صَوت فلو'
-                        : 'Just inserted via Sawt Flow'
+                        ? 'تم الإدراج الآن عبر Sawt Flow · اضغط ↩ تراجع لإلغائه'
+                        : 'Inserted via Sawt Flow · tap ↩ Undo to revert'
                       : isAr
-                        ? 'معاينة الإدراج الفوري · 1/1 خطوات'
-                        : 'Instant dictation preview · 1/1 steps'}
+                        ? 'معاينة الإدراج الفوري · أوفلاين'
+                        : 'Instant offline dictation preview'}
                   </span>
                 </div>
                 <p className={lightStage ? 'text-[#161210]' : 'text-white/95'}>
@@ -738,12 +824,12 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
               </div>
             </div>
 
-            {/* Bottom Mock Composer Bar (exact Wispr S5 visual context) */}
+            {/* Bottom Mock Composer Bar */}
             <div
               className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
                 lightStage
                   ? 'border-black/10 bg-white/92 text-[#6E635E]'
-                  : 'border-white/12 bg-[#1B161A]/92 text-white/65'
+                  : 'border-white/12 bg-[#1B1716]/92 text-white/65'
               }`}
             >
               <span className="truncate text-xs sm:text-sm">
@@ -755,9 +841,13 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                     ? isAr
                       ? 'جاري التحويل أوفلاين (Cohere 2.0)…'
                       : 'Transcribing offline (Cohere 2.0)…'
-                    : isAr
-                      ? 'اكتب رسالة أو اضغط فقاعة صَوت فلو…'
-                      : 'Type a message or tap the Sawt Flow bubble…'}
+                    : pillState === 'undo'
+                      ? isAr
+                        ? 'تم الإدراج — كبسولة التراجع ظاهرة على الحافة'
+                        : 'Inserted — in-place Undo pill active on edge'
+                      : isAr
+                        ? 'اكتب رسالة أو اضغط فقاعة Sawt Flow…'
+                        : 'Type a message or tap the Sawt Flow bubble…'}
               </span>
               <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-[#FF421C] text-white">
                 <HugeiconsIcon icon={Mic01Icon} size={15} />
@@ -765,7 +855,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
             </div>
           </div>
 
-          {/* Single Minimal Translucent Bottom-Center Drag-to-Snooze Target (ZERO Blue/Boxy Guides!) */}
+          {/* Single Minimal Translucent Bottom-Center Drag-to-Snooze Target */}
           {showSnoozeTarget && (
             <div
               data-glass-skip=""
@@ -781,7 +871,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
             </div>
           )}
 
-          {/* Snoozed State Banner (pill cleanly unmounted while sleeping; live 15:00 -> 14:59 countdown) */}
+          {/* Snoozed State Banner */}
           {pillState === 'snoozed' && (
             <div
               data-testid="pill-snooze-banner"
@@ -793,7 +883,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                 </span>
                 <div>
                   <div className="text-xs font-extrabold sm:text-sm">
-                    {isAr ? 'صَوت فلو في وضع النوم' : 'Sawt Flow is sleeping'}
+                    {isAr ? 'Sawt Flow في وضع النوم' : 'Sawt Flow is sleeping'}
                   </div>
                   <div className="text-[11px] text-white/70">
                     {isAr
@@ -844,7 +934,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                   tabIndex={0}
                   aria-label={
                     isAr
-                      ? 'فقاعة صَوت فلو العائمة — اضغط للتسجيل أو اسحب للتحريك'
+                      ? 'فقاعة Sawt Flow العائمة — اضغط للتسجيل أو اسحب للتحريك'
                       : 'Sawt Flow floating bubble — tap to record or drag to move'
                   }
                   onKeyDown={(e) => {
@@ -880,73 +970,10 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                 </div>
               )}
 
-              {/* STATE 2: RECORDING — Exact Wispr S5 3-Piece Detached Cluster (gap-2 = 8px > COHESION 6px) */}
+              {/* STATE 2: RECORDING — Exact Wispr Flow Android Order: ( × )  [ · ı | ı | ı · ]  ( ✓ ) */}
               {pillState === 'recording' && (
-                <div dir="ltr" className="flex items-center gap-2">
-                  {/* Piece 1: Confirm ✓ Vermilion Glass Circle (40×40) */}
-                  <button
-                    type="button"
-                    data-glass-host=""
-                    data-pill-piece=""
-                    data-pill-action="confirm"
-                    aria-label={isAr ? 'تأكيد الإملاء' : 'Confirm dictation'}
-                    onClick={handleConfirmRecording}
-                    className="relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#FF421C] text-white outline-none focus-visible:ring-2 focus-visible:ring-white"
-                  >
-                    <GlassLayer surface="liquid" material="tinted" swell={true} pull={false} />
-                    <HugeiconsIcon icon={Tick02Icon} size={18} strokeWidth={2.4} />
-                  </button>
-
-                  {/* Piece 2: Center Translucent Acoustic Waveform Capsule (~122×40) */}
-                  <div
-                    data-glass-host=""
-                    data-pill-piece=""
-                    className={`relative inline-flex h-10 items-center gap-2 rounded-full px-3 ${pieceToneClass}`}
-                  >
-                    <GlassLayer
-                      surface="liquid"
-                      material="clear"
-                      live
-                      swell={false}
-                      pull={false}
-                      backdrop="[data-testid='floating-pill-stage']"
-                      except="[data-pill-piece], [data-glass-skip]"
-                      blur={blurPx}
-                      tint={tintVal}
-                      optics={pillOptics}
-                    />
-                    <SawtMascot
-                      mood="listening"
-                      amplitude={0.84}
-                      drawVermilionBg={false}
-                      size={22}
-                      rounded={6}
-                    />
-                    <div
-                      aria-hidden="true"
-                      className="flex h-6 items-center gap-[3px]"
-                    >
-                      {EQ_DOT_HEIGHTS_PX.map((h, i) => {
-                        const isCenter = i >= 4 && i <= 6;
-                        return (
-                          <span
-                            key={i}
-                            className={`sawt-eq-dot w-[2.5px] rounded-full ${
-                              isCenter && glassPreset !== 'vermilion'
-                                ? 'bg-[#FF421C]'
-                                : 'bg-current'
-                            }`}
-                            style={{
-                              height: `${h}px`,
-                              animationDelay: `${EQ_DOT_DELAYS_MS[i]}ms`,
-                            }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Piece 3: Cancel × Translucent Glass Circle (40×40) */}
+                <div dir="ltr" className="flex items-center gap-1.5">
+                  {/* Piece 1 (LEFT): Cancel × Frosted Glass Circle (40×40) */}
                   <button
                     type="button"
                     data-glass-host=""
@@ -970,16 +997,65 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                     />
                     <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={2.2} />
                   </button>
+
+                  {/* Piece 2 (CENTER): Pure 9-Bar Monochrome Acoustic Waveform Capsule (82×40) */}
+                  <div
+                    data-glass-host=""
+                    data-pill-piece=""
+                    className={`relative inline-flex h-10 w-[82px] items-center justify-center rounded-full px-3 ${pieceToneClass}`}
+                  >
+                    <GlassLayer
+                      surface="liquid"
+                      material="clear"
+                      live
+                      swell={false}
+                      pull={false}
+                      backdrop="[data-testid='floating-pill-stage']"
+                      except="[data-pill-piece], [data-glass-skip]"
+                      blur={blurPx}
+                      tint={tintVal}
+                      optics={pillOptics}
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="flex h-5 items-center gap-[3.5px]"
+                    >
+                      {EQ_DOT_HEIGHTS_PX.map((h, i) => (
+                        <span
+                          key={i}
+                          className="sawt-eq-dot w-[2.8px] rounded-full bg-current"
+                          style={{
+                            height: `${h}px`,
+                            animationDelay: `${EQ_DOT_DELAYS_MS[i]}ms`,
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Piece 3 (RIGHT under thumb): Confirm ✓ Vermilion Glass Circle (40×40) */}
+                  <button
+                    type="button"
+                    data-glass-host=""
+                    data-pill-piece=""
+                    data-pill-action="confirm"
+                    aria-label={isAr ? 'تأكيد الإملاء' : 'Confirm dictation'}
+                    onClick={handleConfirmRecording}
+                    className="relative inline-flex size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#FF421C] text-white outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    <GlassLayer surface="liquid" material="tinted" swell={true} pull={false} />
+                    <HugeiconsIcon icon={Tick02Icon} size={18} strokeWidth={2.4} />
+                  </button>
                 </div>
               )}
 
-              {/* STATE 3: TRANSCRIBING — Compact Shimmer Capsule */}
+              {/* STATE 3: TRANSCRIBING — Pure Monochrome Shimmer Capsule (82×40) */}
               {pillState === 'transcribing' && (
                 <div
                   dir="ltr"
                   data-glass-host=""
                   data-pill-piece=""
-                  className={`relative inline-flex h-10 items-center gap-2.5 rounded-full px-3.5 ${pieceToneClass}`}
+                  className={`relative inline-flex h-10 w-[82px] items-center justify-center rounded-full px-3 ${pieceToneClass}`}
                 >
                   <GlassLayer
                     surface="liquid"
@@ -993,35 +1069,52 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                     tint={tintVal}
                     optics={pillOptics}
                   />
-                  <SawtMascot
-                    mood="thinking"
-                    drawVermilionBg={false}
-                    size={22}
-                    rounded={6}
-                  />
                   <div aria-hidden="true" className="flex items-center gap-1.5">
                     {SHIMMER_DELAYS_MS.map((delay, i) => (
                       <span
                         key={i}
-                        className={`sawt-shimmer-dot size-1.5 rounded-full ${
-                          i === 2 && glassPreset !== 'vermilion'
-                            ? 'bg-[#FF421C]'
-                            : 'bg-current'
-                        }`}
+                        className="sawt-shimmer-dot size-1.5 rounded-full bg-current"
                         style={{ animationDelay: `${delay}ms` }}
                       />
                     ))}
                   </div>
                 </div>
               )}
+
+              {/* STATE 4: IN-PLACE UNDO — Minimal Frosted Glass Capsule (106×38, zero red bar!) */}
+              {pillState === 'undo' && (
+                <button
+                  type="button"
+                  data-glass-host=""
+                  data-pill-piece=""
+                  data-pill-action="undo"
+                  data-testid="pill-undo-btn"
+                  onClick={handleUndoInsertion}
+                  className={`relative inline-flex h-[38px] min-w-[106px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3.5 text-[13px] font-bold outline-none focus-visible:ring-2 focus-visible:ring-[#FF421C] ${pieceToneClass}`}
+                >
+                  <GlassLayer
+                    surface="liquid"
+                    material="clear"
+                    live
+                    swell={true}
+                    pull={false}
+                    backdrop="[data-testid='floating-pill-stage']"
+                    except="[data-pill-piece], [data-glass-skip]"
+                    blur={blurPx}
+                    tint={tintVal}
+                    optics={pillOptics}
+                  />
+                  <span>{isAr ? '↩ تراجع' : '↩ Undo'}</span>
+                </button>
+              )}
             </div>
           )}
         </div>
 
-        {/* Right: Plain Matte Optics Inspector Panel (plain structural surface, no nested glass) */}
+        {/* Right: Plain Matte Optics Inspector Panel */}
         <aside className="flex flex-col justify-between gap-5 rounded-[28px] border border-[var(--sawt-border)] bg-[var(--sawt-surface)] p-5 sm:p-6">
           <div className="space-y-5">
-            {/* Inspector Header + Reset Defaults (40px uniform row) */}
+            {/* Inspector Header + Reset Defaults */}
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-extrabold text-[var(--sawt-text)]">
@@ -1036,6 +1129,8 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
               <GlassButton
                 size="md"
                 material="tinted"
+                pull={false}
+                tempo="quick"
                 className="w-10 !px-0 bg-[#EAE4E1] text-[#161210] dark:bg-[#27201E] dark:text-white"
                 aria-label={isAr ? 'استعادة الافتراضي' : 'Reset defaults'}
                 onClick={resetDefaults}
@@ -1043,7 +1138,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
               />
             </div>
 
-            {/* 4-State Switcher (40px GlassButtonGroup with explicit Contract C data-testids) */}
+            {/* 5-State Switcher including In-Place Undo */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs font-semibold text-[var(--sawt-muted)]">
                 <span>{isAr ? 'حالة الفقاعة' : 'Pill State'}</span>
@@ -1075,12 +1170,18 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                       id: 'transcribing' as const,
                       testId: 'pill-state-transcribing',
                       ar: 'تحويل',
-                      en: 'Process',
+                      en: 'Think',
+                    },
+                    {
+                      id: 'undo' as const,
+                      testId: 'pill-state-undo',
+                      ar: 'تراجع',
+                      en: 'Undo',
                     },
                     {
                       id: 'snoozed' as const,
                       testId: 'pill-state-snoozed',
-                      ar: 'نوم 15د',
+                      ar: 'نوم',
                       en: 'Snooze',
                     },
                   ] as const
@@ -1093,7 +1194,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
                       data-active={active ? 'true' : 'false'}
                       aria-pressed={active}
                       onClick={() => selectState(item.id)}
-                      className={`flex-1 text-xs sm:text-[13px] ${
+                      className={`flex-1 px-2 text-xs sm:text-[13px] ${
                         active
                           ? 'font-extrabold text-[#FF421C]'
                           : 'text-[#5C534E] dark:text-white/75'
@@ -1180,7 +1281,7 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
               />
             </div>
 
-            {/* 2 Real WebGL2 Switches (non-empty accessible labels) */}
+            {/* 2 Real WebGL2 Switches */}
             <div className="space-y-3 rounded-2xl border border-[var(--sawt-border)] bg-[var(--sawt-bg)] px-4 py-3.5">
               <Switch
                 checked={lightStage}
@@ -1207,12 +1308,14 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
             </div>
           </div>
 
-          {/* 15-Minute Snooze / Wake Quick Actions (40px uniform row, gap-2 >= 8px) */}
+          {/* 15-Minute Snooze / Wake Quick Actions */}
           <div className="flex items-center gap-2 pt-1">
             <GlassButton
               data-testid="pill-snooze-trigger"
               size="md"
               material="tinted"
+              pull={false}
+              tempo="quick"
               className="flex-1 bg-[#EAE4E1] text-[#161210] dark:bg-[#27201E] dark:text-white"
               icon={<HugeiconsIcon icon={Moon02Icon} />}
               onClick={() => enterSnooze(15)}
@@ -1224,6 +1327,8 @@ export const FloatingPillPlayground: React.FC<FloatingPillPlaygroundProps> = ({
               data-testid="pill-wake-trigger"
               size="md"
               material="tinted"
+              pull={false}
+              tempo="quick"
               className={
                 pillState === 'snoozed'
                   ? 'flex-1 bg-[#FF421C] text-white'
