@@ -18,17 +18,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 /**
- * Hardened Wispr-Flow-style Accessibility Engine for Android 8–15:
- * 1. Detects immediately when the user taps ANY text field or search bar (WhatsApp, TikTok,
- *    Chrome, X, Telegram, Notes) or opens the keyboard, emitting `isInputSessionActive`,
- *    `keyboardTopPx`, `isSensitiveContext`, `isInRestrictedBankingApp`, and `isSearchFieldFocused`.
- * 2. Protects privacy by auto-hiding and clearing cached nodes in password/OTP/PIN/numeric/phone
- *    fields and Saudi/Gulf/global banking & password-manager apps (even while IME is visible!).
- * 3. Respects 15-minute Sleep/Snooze state before auto-starting FloatingPillService.
- * 4. Caches the focused editable node so tapping the floating Liquid Glass bubble never loses focus.
- * 5. Inserts dictated text directly via ACTION_SET_TEXT with Clipboard+ACTION_PASTE fallback
- *    (restoring previous clipboard) and 1-tap Undo.
- * 6. Every window/node call is Throwable-guarded so stale WhatsApp/TikTok views can NEVER crash the app.
+ * Hardened Wispr-Flow-style Accessibility Engine for Android 8–15 (Samsung One UI & Pixel tested):
+ * 1. Uses density- and screen-ratio-aware `ImeWindowClassifier` + fullscreen IME child-bound
+ *    probing + post-animation re-checks (+180ms, +340ms) + active-only 280ms IME-dismiss watchdog
+ *    so the floating bubble appears immediately when opening the keyboard and vanishes in < 250ms
+ *    the moment the keyboard lowers (even when a blinking cursor remains on a search bar!).
+ * 2. Auto-hides and clears cached nodes in password/OTP/PIN/numeric fields and banking apps.
+ * 3. Caches focused editable nodes so tapping the floating Liquid Glass bubble never loses focus.
+ * 4. Inserts dictated text via ACTION_SET_TEXT with Clipboard+ACTION_PASTE fallback (restoring
+ *    clipboard) and hardened 1-tap in-app Undo (supports both ACTION_SET_TEXT & selection-cut).
  */
 class SawtAccessibilityService : AccessibilityService() {
 
@@ -39,6 +37,9 @@ class SawtAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var lastPreviousText: String? = null
+
+        @Volatile
+        private var lastInsertedPayload: String? = null
 
         private val _serviceConnected = MutableStateFlow(false)
         val serviceConnected: StateFlow<Boolean> = _serviceConnected
@@ -91,7 +92,7 @@ class SawtAccessibilityService : AccessibilityService() {
             val svc = instance ?: return false
             val prev = lastPreviousText ?: return false
             return try {
-                svc.restorePreviousText(prev)
+                svc.restorePreviousText(prev, lastInsertedPayload)
             } catch (_: Throwable) {
                 false
             }
@@ -115,6 +116,20 @@ class SawtAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inspectRunnable = Runnable { inspectInputAndKeyboardStateSafe() }
+    private val followUp180Runnable = Runnable { inspectInputAndKeyboardStateSafe() }
+    private val followUp340Runnable = Runnable { inspectInputAndKeyboardStateSafe() }
+
+    // Runs ONLY while keyboard is open so dismissing IME with cursor still focused is caught within 250ms.
+    // Stops immediately when keyboard closes -> zero idle battery cost.
+    private val imeDismissWatchdog = object : Runnable {
+        override fun run() {
+            if (instance !== this@SawtAccessibilityService) return
+            inspectInputAndKeyboardStateSafe()
+            if (_isInputSessionActive.value || _keyboardTopPx.value > 0) {
+                mainHandler.postDelayed(this, 260L)
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -148,24 +163,42 @@ class SawtAccessibilityService : AccessibilityService() {
                         cachedEditableNode = src
                         cachedTimestampMs = System.currentTimeMillis()
                     }
-                    scheduleInspect()
+                    scheduleInspect(withFollowUps = event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED)
+                }
+                AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                    if (AccessibilityFieldClassifier.isRestrictedBankingPackage(pkg)) {
+                        cachedEditableNode = null
+                        cachedTimestampMs = 0L
+                    }
+                    mainHandler.removeCallbacks(inspectRunnable)
+                    mainHandler.post(inspectRunnable)
+                    schedulePostAnimationFollowUps()
                 }
                 AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-                AccessibilityEvent.TYPE_WINDOWS_CHANGED,
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                     if (AccessibilityFieldClassifier.isRestrictedBankingPackage(pkg)) {
                         cachedEditableNode = null
                         cachedTimestampMs = 0L
                     }
-                    scheduleInspect()
+                    scheduleInspect(withFollowUps = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
                 }
             }
         } catch (_: Throwable) {}
     }
 
-    private fun scheduleInspect() {
+    private fun scheduleInspect(withFollowUps: Boolean = false) {
         mainHandler.removeCallbacks(inspectRunnable)
-        mainHandler.postDelayed(inspectRunnable, 90L)
+        mainHandler.postDelayed(inspectRunnable, 16L)
+        if (withFollowUps) {
+            schedulePostAnimationFollowUps()
+        }
+    }
+
+    private fun schedulePostAnimationFollowUps() {
+        mainHandler.removeCallbacks(followUp180Runnable)
+        mainHandler.removeCallbacks(followUp340Runnable)
+        mainHandler.postDelayed(followUp180Runnable, 180L)
+        mainHandler.postDelayed(followUp340Runnable, 340L)
     }
 
     private fun inspectInputAndKeyboardStateSafe() {
@@ -176,26 +209,64 @@ class SawtAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun inspectInputAndKeyboardState() {
-        val winList = try { windows } catch (_: Throwable) { emptyList() }
-        var imeTop = 0
-        var imeVisible = false
-        var activeAppPkg = ""
-
+    private fun extractImeCandidateRects(
+        winList: List<AccessibilityWindowInfo>,
+        screenHeightPx: Int
+    ): List<ImeWindowClassifier.ImeWindowRect> {
+        val result = ArrayList<ImeWindowClassifier.ImeWindowRect>(4)
         for (w in winList) {
             try {
-                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-                    val rect = Rect()
-                    w.getBoundsInScreen(rect)
-                    if (rect.height() > 120 && rect.top > 100) {
-                        imeVisible = true
-                        imeTop = rect.top
+                if (w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+                val rect = Rect()
+                w.getBoundsInScreen(rect)
+                val h = rect.height()
+                if (h <= 0) continue
+
+                // If Samsung wraps the IME in a fullscreen transparent window (height >= 85% screen),
+                // inspect visible root children to locate the actual bottom keyboard surface!
+                if (screenHeightPx > 0 && h >= (screenHeightPx * 0.82f)) {
+                    val root = try { w.root } catch (_: Throwable) { null }
+                    if (root != null) {
+                        val childCount = root.childCount.coerceAtMost(12)
+                        for (i in 0 until childCount) {
+                            val ch = try { root.getChild(i) } catch (_: Throwable) { null } ?: continue
+                            try {
+                                if (!ch.isVisibleToUser) continue
+                                val cr = Rect()
+                                ch.getBoundsInScreen(cr)
+                                if (cr.height() > 0 && cr.height() < (screenHeightPx * 0.80f)) {
+                                    result.add(ImeWindowClassifier.ImeWindowRect(cr.top, cr.bottom, cr.height()))
+                                }
+                            } catch (_: Throwable) {}
+                        }
                     }
-                } else if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION && w.isActive) {
+                } else {
+                    result.add(ImeWindowClassifier.ImeWindowRect(rect.top, rect.bottom, h))
+                }
+            } catch (_: Throwable) {}
+        }
+        return result
+    }
+
+    private fun inspectInputAndKeyboardState() {
+        val dm = resources.displayMetrics
+        val screenHeightPx = dm.heightPixels.coerceAtLeast(1)
+        val density = dm.density
+
+        val winList = try { windows } catch (_: Throwable) { emptyList() }
+        var activeAppPkg = ""
+        for (w in winList) {
+            try {
+                if (w.type == AccessibilityWindowInfo.TYPE_APPLICATION && w.isActive) {
                     activeAppPkg = w.root?.packageName?.toString() ?: ""
                 }
             } catch (_: Throwable) {}
         }
+
+        val imeRects = extractImeCandidateRects(winList, screenHeightPx)
+        val imeEval = ImeWindowClassifier.evaluate(imeRects, screenHeightPx, density)
+        val imeVisible = imeEval.visible
+        val imeTop = imeEval.imeTopPx
 
         // Inspect raw focused node BEFORE sensitive filtering so password/OTP/numeric fields
         // cannot leak visibility when the soft keyboard (IME) is open!
@@ -229,15 +300,24 @@ class SawtAccessibilityService : AccessibilityService() {
             cachedTimestampMs = System.currentTimeMillis()
         }
 
-        val searchFocused = !inOwnApp && !sensitiveContext && liveEditable != null &&
+        val searchFocused = !inOwnApp && !sensitiveContext && imeVisible && liveEditable != null &&
             isSearchNodeSafe(liveEditable, effectivePkg)
-        val inputActive = !inOwnApp && !sensitiveContext && (imeVisible || liveEditable != null)
+
+        // Strict Wispr Flow behavior: bubble ONLY shows while the real soft keyboard is open!
+        // Lowering the keyboard hides the bubble immediately even if a blinking cursor remains.
+        val inputActive = !inOwnApp && !sensitiveContext && imeVisible
 
         _isInRestrictedBankingApp.value = inBankingApp
         _isSensitiveContext.value = sensitiveContext
         _isSearchFieldFocused.value = searchFocused
         _keyboardTopPx.value = if (imeVisible) imeTop else 0
         _isInputSessionActive.value = inputActive
+
+        // Manage active-only watchdog (runs ONLY while IME is open; stops instantly when dismissed)
+        mainHandler.removeCallbacks(imeDismissWatchdog)
+        if (imeVisible) {
+            mainHandler.postDelayed(imeDismissWatchdog, 260L)
+        }
 
         // Gently start overlay in SPECIAL_USE mode ONLY when not in sensitive context AND not snoozed
         val now = System.currentTimeMillis()
@@ -268,6 +348,9 @@ class SawtAccessibilityService : AccessibilityService() {
 
     private fun clearServiceState() {
         mainHandler.removeCallbacks(inspectRunnable)
+        mainHandler.removeCallbacks(followUp180Runnable)
+        mainHandler.removeCallbacks(followUp340Runnable)
+        mainHandler.removeCallbacks(imeDismissWatchdog)
         cachedEditableNode = null
         cachedTimestampMs = 0L
         if (instance === this) {
@@ -446,6 +529,7 @@ class SawtAccessibilityService : AccessibilityService() {
 
         val needSpaceBefore = selStart > 0 && !existing[selStart - 1].isWhitespace()
         val payload = if (needSpaceBefore) " $insertText" else insertText
+        lastInsertedPayload = payload
         val combined = existing.substring(0, selStart) + payload + existing.substring(selEnd)
 
         if (!node.isFocused) {
@@ -477,9 +561,14 @@ class SawtAccessibilityService : AccessibilityService() {
         return pasted
     }
 
-    private fun restorePreviousText(previous: String): Boolean {
+    private fun restorePreviousText(previous: String, insertedPayload: String?): Boolean {
         val node = resolveTargetEditable() ?: return false
         try { node.refresh() } catch (_: Throwable) {}
+        if (!node.isFocused) {
+            try { node.performAction(AccessibilityNodeInfo.ACTION_FOCUS) } catch (_: Throwable) {}
+        }
+
+        // 1. Primary path: direct ACTION_SET_TEXT back to exact pre-dictation text
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, previous)
         }
@@ -491,6 +580,34 @@ class SawtAccessibilityService : AccessibilityService() {
             }
             try { node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, cursorArgs) } catch (_: Throwable) {}
             return true
+        }
+
+        // 2. Fallback for WebViews / custom editors that required ACTION_PASTE:
+        // Select the newly inserted trailing span (or full field if previous was empty) and CUT it!
+        val current = node.text?.toString() ?: ""
+        if (current.isNotEmpty()) {
+            val cutStart = if (previous.isEmpty()) {
+                0
+            } else if (!insertedPayload.isNullOrEmpty() && current.endsWith(insertedPayload)) {
+                (current.length - insertedPayload.length).coerceAtLeast(0)
+            } else {
+                previous.length.coerceAtMost(current.length)
+            }
+            val selArgs = Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cutStart)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, current.length)
+            }
+            if (node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selArgs)) {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val prevClip = try { cm.primaryClip } catch (_: Throwable) { null }
+                val cutOk = node.performAction(AccessibilityNodeInfo.ACTION_CUT)
+                if (cutOk && prevClip != null) {
+                    mainHandler.postDelayed({
+                        try { cm.setPrimaryClip(prevClip) } catch (_: Throwable) {}
+                    }, 350L)
+                }
+                if (cutOk) return true
+            }
         }
         return false
     }

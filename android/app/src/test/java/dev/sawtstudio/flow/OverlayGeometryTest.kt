@@ -40,12 +40,12 @@ class OverlayGeometryTest {
     @Test
     fun safeYRangeClampsBetweenStatusBarAndImeOrNavBar() {
         val noIme = OverlayGeometry.safeYRangePx(phoneBounds, viewHeightPx = 126)
-        assertEquals(96 + 36, noIme.first) // statusBar + 12dp
-        assertEquals(2400 - 126 - 36 - 126, noIme.last)
+        assertEquals(96 + 42, noIme.first) // statusBar + 14dp
+        assertEquals(2400 - 126 - 42 - 126, noIme.last)
 
         val withIme = OverlayGeometry.safeYRangePx(phoneBounds.copy(imeTopPx = 1520), viewHeightPx = 126)
-        assertEquals(96 + 36, withIme.first)
-        assertEquals(1520 - 36 - 126, withIme.last)
+        assertEquals(96 + 42, withIme.first)
+        assertEquals(1520 - 54 - 126, withIme.last) // 18dp IME clearance = 54px
     }
 
     @Test
@@ -78,7 +78,7 @@ class OverlayGeometryTest {
             phoneBounds.copy(imeTopPx = 1500),
             size
         )
-        assertTrue(lifted.y + size.height <= 1500 - 36)
+        assertTrue(lifted.y + size.height <= 1500 - 54)
     }
 
     @Test
@@ -138,7 +138,7 @@ class OverlayGeometryTest {
         val bubbleOrigin = PointPx(930, 1200)
         val bubbleSize = SizePx(126, 126)
 
-        // With keyboard open: centered horizontally & placed above IME
+        // With keyboard open: ultra-compact 136dp × 34dp strictly above IME
         val imeBounds = phoneBounds.copy(imeTopPx = 1560)
         val layout = OverlayGeometry.computeRecordingClusterLayout(
             anchorBubbleOrigin = bubbleOrigin,
@@ -148,12 +148,12 @@ class OverlayGeometryTest {
         )
         val widthDp = layout.totalWidthPx / 3f
         val heightDp = layout.totalHeightPx / 3f
-        assertTrue("Expected compact width <= 180dp, was $widthDp", widthDp in 164f..180f)
-        assertEquals(40f, heightDp, 1f)
-        assertEquals(38 * 3, layout.confirmSizePx)
-        assertEquals(38 * 3, layout.cancelSizePx)
-        assertEquals(6 * 3, layout.gapPx)
-        assertTrue(layout.windowOrigin.y + layout.totalHeightPx <= 1560 - 36)
+        assertTrue("Expected compact width <= 144dp, was $widthDp", widthDp in 130f..144f)
+        assertEquals(34f, heightDp, 1f)
+        assertEquals(30 * 3, layout.confirmSizePx)
+        assertEquals(30 * 3, layout.cancelSizePx)
+        assertEquals(5 * 3, layout.gapPx)
+        assertTrue(layout.windowOrigin.y + layout.totalHeightPx <= 1560 - 54)
         assertTrue(layout.windowOrigin.x >= 0)
         assertTrue(layout.windowOrigin.x + layout.totalWidthPx <= imeBounds.screenWidthPx)
 
@@ -168,6 +168,51 @@ class OverlayGeometryTest {
         assertTrue(narrowLayout.totalWidthPx <= narrow.screenWidthPx)
         assertTrue(narrowLayout.windowOrigin.x >= 0)
         assertTrue(narrowLayout.windowOrigin.x + narrowLayout.totalWidthPx <= narrow.screenWidthPx)
+    }
+
+    @Test
+    fun samsungClosedImeStripIsIgnoredWhileRealKeyboardDetected() {
+        // Closed Samsung One UI IME navigation strip: 48dp = 144px at 3x density (must return visible=false!)
+        val closedStrip = ImeWindowClassifier.evaluate(
+            imeRects = listOf(ImeWindowClassifier.ImeWindowRect(top = 2256, bottom = 2400, height = 144)),
+            screenHeightPx = 2400,
+            density = 3f
+        )
+        assertFalse(closedStrip.visible)
+        assertEquals(0, closedStrip.imeTopPx)
+
+        // Fullscreen empty transparent wrapper (must return visible=false!)
+        val fullscreenWrapper = ImeWindowClassifier.evaluate(
+            imeRects = listOf(ImeWindowClassifier.ImeWindowRect(top = 0, bottom = 2400, height = 2400)),
+            screenHeightPx = 2400,
+            density = 3f
+        )
+        assertFalse(fullscreenWrapper.visible)
+
+        // Real open Samsung Keyboard (~920px tall, top=1480) -> visible=true, imeTopPx=1480!
+        val realKeyboard = ImeWindowClassifier.evaluate(
+            imeRects = listOf(ImeWindowClassifier.ImeWindowRect(top = 1480, bottom = 2400, height = 920)),
+            screenHeightPx = 2400,
+            density = 3f
+        )
+        assertTrue(realKeyboard.visible)
+        assertEquals(1480, realKeyboard.imeTopPx)
+    }
+
+    @Test
+    fun undoToastAlwaysClearsSamsungKeyboardAndNeverSinksTo78Percent() {
+        val toastW = 204 * 3
+        val toastH = 38 * 3
+
+        // When keyboard is open at 1480px, Undo toast sits strictly above keyboard + 18dp clearance AND <= 56% height
+        val imeBounds = phoneBounds.copy(imeTopPx = 1480)
+        val posWithIme = OverlayGeometry.computeToastOrigin(toastW, toastH, imeBounds, preferredAnchorY = 1320)
+        assertTrue(posWithIme.y + toastH <= 1480 - 54)
+        assertTrue(posWithIme.y + toastH <= (2400 * 0.56f).toInt() + 2)
+
+        // Even when imeTopPx is 0 (unreported), Undo toast stays in safe upper half (<= 50%), NEVER 78% behind keyboard!
+        val posNoIme = OverlayGeometry.computeToastOrigin(toastW, toastH, phoneBounds, preferredAnchorY = null)
+        assertTrue(posNoIme.y + toastH <= (2400 * 0.51f).toInt())
     }
 
     @Test

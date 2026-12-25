@@ -46,13 +46,69 @@ data class SnoozeZoneEvaluation(
 )
 
 /**
- * Pure-Kotlin coordinate, sizing, edge-snap, recording-cluster, and bottom-center snooze
+ * Pure-Kotlin Samsung/Android IME visibility classifier so keyboard detection is 100% unit-tested.
+ *
+ * Root-cause fix: Samsung One UI leaves a ~48dp (~144–168px) TYPE_INPUT_METHOD strip alive when
+ * the keyboard is dismissed while a blinking cursor stays on a search bar! Requiring a real
+ * keyboard height (>= max(180dp, 20% of screenHeight)) and excluding fullscreen empty wrappers
+ * guarantees the floating bubble vanishes immediately when the keyboard lowers.
+ */
+object ImeWindowClassifier {
+    const val MIN_IME_HEIGHT_DP = 180f
+    const val MIN_IME_HEIGHT_FRACTION = 0.20f
+    const val MAX_SINGLE_IME_FRACTION = 0.78f
+
+    data class ImeWindowRect(
+        val top: Int,
+        val bottom: Int,
+        val height: Int
+    )
+
+    data class ImeEvalResult(
+        val visible: Boolean,
+        val imeTopPx: Int
+    )
+
+    fun evaluate(
+        imeRects: List<ImeWindowRect>,
+        screenHeightPx: Int,
+        density: Float
+    ): ImeEvalResult {
+        if (screenHeightPx <= 0 || imeRects.isEmpty()) return ImeEvalResult(false, 0)
+        val safeDensity = if (density.isFinite()) density.coerceIn(0.5f, 8f) else 1f
+        val minHeightPx = maxOf(
+            (MIN_IME_HEIGHT_DP * safeDensity).roundToInt(),
+            (screenHeightPx * MIN_IME_HEIGHT_FRACTION).roundToInt()
+        )
+        val maxReasonableHeightPx = (screenHeightPx * MAX_SINGLE_IME_FRACTION).roundToInt()
+        val minTopPx = (screenHeightPx * 0.16f).roundToInt()
+        val minBottomPx = (screenHeightPx * 0.65f).roundToInt()
+
+        var bestTop = Int.MAX_VALUE
+        var found = false
+        for (r in imeRects) {
+            if (r.height >= minHeightPx &&
+                r.height <= maxReasonableHeightPx &&
+                r.top >= minTopPx &&
+                r.bottom >= minBottomPx
+            ) {
+                found = true
+                if (r.top < bestTop) bestTop = r.top
+            }
+        }
+        return if (found) ImeEvalResult(true, bestTop) else ImeEvalResult(false, 0)
+    }
+}
+
+/**
+ * Pure-Kotlin coordinate, sizing, edge-snap, recording-cluster, toast, and bottom-center snooze
  * geometry calculator driving FloatingPillService with zero android.* dependencies.
  */
 object OverlayGeometry {
     const val EDGE_MARGIN_DP = 8f
     const val EDGE_DOT_MARGIN_DP = 2f
-    const val VERTICAL_SAFE_MARGIN_DP = 12f
+    const val VERTICAL_SAFE_MARGIN_DP = 14f
+    const val IME_CLEARANCE_DP = 18f
     const val HORIZONTAL_SAFE_MARGIN_DP = 12f
 
     const val MINI_ICON_SIZE_DP = 28f
@@ -61,12 +117,12 @@ object OverlayGeometry {
 
     const val FLING_VELOCITY_THRESHOLD_DP_PER_SEC = 420f
 
-    // Compact 3-piece Wispr-Flow active recording cluster: 38 + 6 + 84 + 6 + 38 = 172dp × 40dp
-    const val CLUSTER_BUTTON_DP = 38f
-    const val CLUSTER_WAVE_WIDTH_DP = 84f
-    const val CLUSTER_HEIGHT_DP = 40f
-    const val CLUSTER_GAP_DP = 6f
-    const val THINKING_PILL_WIDTH_DP = 92f
+    // Ultra-compact Wispr-Flow active recording cluster: 30 + 5 + 66 + 5 + 30 = 136dp × 34dp
+    const val CLUSTER_BUTTON_DP = 30f
+    const val CLUSTER_WAVE_WIDTH_DP = 66f
+    const val CLUSTER_HEIGHT_DP = 34f
+    const val CLUSTER_GAP_DP = 5f
+    const val THINKING_PILL_WIDTH_DP = 74f
 
     const val SNOOZE_REVEAL_Y_FRACTION = 0.72f
     const val SNOOZE_REVEAL_RADIUS_DP = 140f
@@ -99,9 +155,10 @@ object OverlayGeometry {
 
     fun safeYRangePx(bounds: ScreenBoundsPx, viewHeightPx: Int): IntRange {
         val marginV = bounds.dpToPx(VERTICAL_SAFE_MARGIN_DP)
+        val imeClearance = bounds.dpToPx(IME_CLEARANCE_DP)
         val minY = (bounds.statusBarPx + marginV).coerceAtLeast(0)
         val bottomLimit = if (bounds.imeTopPx > 0) {
-            bounds.imeTopPx - marginV
+            bounds.imeTopPx - imeClearance
         } else {
             bounds.screenHeightPx - bounds.navBarPx - marginV
         }
@@ -167,7 +224,7 @@ object OverlayGeometry {
     ): RecordingClusterLayout {
         val clean = appearance.sanitized()
         val scale = (clean.bubbleSizeDp / OverlayAppearance.DEFAULT_BUBBLE_SIZE_DP.toFloat())
-            .coerceIn(0.90f, 1.15f)
+            .coerceIn(0.92f, 1.12f)
 
         var btnPx = bounds.dpToPx(CLUSTER_BUTTON_DP * scale).coerceAtLeast(1)
         var waveH = bounds.dpToPx(CLUSTER_HEIGHT_DP * scale).coerceAtLeast(btnPx)
@@ -175,11 +232,11 @@ object OverlayGeometry {
         var gapPx = bounds.dpToPx(CLUSTER_GAP_DP).coerceAtLeast(1)
 
         val safePadX = bounds.dpToPx(HORIZONTAL_SAFE_MARGIN_DP)
-        val availableWidth = (bounds.screenWidthPx - 2 * safePadX).coerceAtLeast(
-            bounds.screenWidthPx.coerceAtLeast(1)
-        ).coerceAtMost(bounds.screenWidthPx.coerceAtLeast(1))
+        val availableWidth = (bounds.screenWidthPx - 2 * safePadX)
+            .coerceAtLeast(bounds.screenWidthPx.coerceAtLeast(1))
+            .coerceAtMost(bounds.screenWidthPx.coerceAtLeast(1))
         val targetMaxW = (bounds.screenWidthPx - 2 * safePadX)
-            .coerceAtLeast(bounds.dpToPx(120f))
+            .coerceAtLeast(bounds.dpToPx(116f))
             .coerceAtMost(availableWidth)
 
         var totalW = btnPx * 2 + gapPx * 2 + waveW
@@ -208,22 +265,21 @@ object OverlayGeometry {
         val originY: Int
 
         if (isPushToTalk) {
-            // Keep [×] circle (~right side of cluster) well clear of the held thumb on either edge
             originY = if (bounds.imeTopPx > 0) {
-                (bounds.imeTopPx - waveH - bounds.dpToPx(VERTICAL_SAFE_MARGIN_DP))
+                (bounds.imeTopPx - waveH - bounds.dpToPx(IME_CLEARANCE_DP))
                     .coerceIn(yRange.first, yRange.last)
             } else {
                 (bubbleCenterY - waveH / 2).coerceIn(yRange.first, yRange.last)
             }
             originX = if (bubbleCenterX >= bounds.screenWidthPx / 2f) {
-                val pttRightClearance = bounds.dpToPx(80f)
+                val pttRightClearance = bounds.dpToPx(76f)
                 (bounds.screenWidthPx - pttRightClearance - totalW).coerceIn(minX, maxX)
             } else {
                 minX
             }
         } else if (bounds.imeTopPx > 0) {
-            originX = ((bounds.screenWidthPx - totalW) / 2).coerceIn(minX, maxX)
-            originY = (bounds.imeTopPx - waveH - bounds.dpToPx(VERTICAL_SAFE_MARGIN_DP))
+            originX = (if (bubbleCenterX >= bounds.screenWidthPx / 2f) maxX else minX).coerceIn(minX, maxX)
+            originY = (bounds.imeTopPx - waveH - bounds.dpToPx(IME_CLEARANCE_DP))
                 .coerceIn(yRange.first, yRange.last)
         } else {
             originY = (bubbleCenterY - waveH / 2).coerceIn(yRange.first, yRange.last)
@@ -282,10 +338,16 @@ object OverlayGeometry {
         )
     }
 
+    /**
+     * Places the Undo / Thinking / Copy pill strictly ABOVE the keyboard (never buried behind
+     * Samsung Keyboard at 78% screen height!). If an optional `preferredY` from the active
+     * recording pill is given while IME top isn't reported, anchors cleanly in the upper half.
+     */
     fun computeToastOrigin(
         viewWidthPx: Int,
         viewHeightPx: Int,
-        bounds: ScreenBoundsPx
+        bounds: ScreenBoundsPx,
+        preferredAnchorY: Int? = null
     ): PointPx {
         val padX = bounds.dpToPx(HORIZONTAL_SAFE_MARGIN_DP)
         val minX = padX.coerceAtMost((bounds.screenWidthPx - viewWidthPx).coerceAtLeast(0))
@@ -293,10 +355,16 @@ object OverlayGeometry {
         val x = ((bounds.screenWidthPx - viewWidthPx) / 2).coerceIn(minX, maxX)
 
         val yRange = safeYRangePx(bounds, viewHeightPx)
-        val rawY = if (bounds.imeTopPx > 0) {
-            bounds.imeTopPx - viewHeightPx - bounds.dpToPx(VERTICAL_SAFE_MARGIN_DP)
-        } else {
-            (bounds.screenHeightPx * 0.78f).roundToInt() - viewHeightPx
+        val safeUpperMaxY = (bounds.screenHeightPx * 0.50f).roundToInt() - viewHeightPx
+        val rawY = when {
+            bounds.imeTopPx > 0 -> {
+                val aboveIme = bounds.imeTopPx - viewHeightPx - bounds.dpToPx(IME_CLEARANCE_DP)
+                minOf(aboveIme, (bounds.screenHeightPx * 0.56f).roundToInt() - viewHeightPx)
+            }
+            preferredAnchorY != null && preferredAnchorY > 0 -> {
+                minOf(preferredAnchorY, safeUpperMaxY)
+            }
+            else -> safeUpperMaxY
         }
         val y = rawY.coerceIn(yRange.first, yRange.last)
         return PointPx(x, y)

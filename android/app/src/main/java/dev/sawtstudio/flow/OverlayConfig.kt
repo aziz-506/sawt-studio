@@ -40,9 +40,9 @@ data class OverlayAppearance(
     val opacityPercent: Int = DEFAULT_OPACITY_PERCENT,
     val refractionPercent: Int = DEFAULT_REFRACTION_PERCENT,
     val bubbleSizeDp: Int = DEFAULT_BUBBLE_SIZE_DP,
-    val autoShrinkEnabled: Boolean = true,
+    val autoShrinkEnabled: Boolean = false,
     val autoShrinkMode: ShrinkMode = ShrinkMode.MINI_ICON,
-    val shrinkInSearchFields: Boolean = true,
+    val shrinkInSearchFields: Boolean = false,
     val idleDimPercent: Int = DEFAULT_IDLE_DIM_PERCENT,
     val glassStyle: GlassStyle = GlassStyle.AUTO,
     val snoozeMinutes: Int = DEFAULT_SNOOZE_MINUTES,
@@ -108,12 +108,12 @@ data class OverlayAppearance(
         const val MAX_BLUR_PERCENT = 100
         const val MAX_BLUR_RADIUS_PX = 64
 
-        const val DEFAULT_OPACITY_PERCENT = 62
+        const val DEFAULT_OPACITY_PERCENT = 58
         const val MIN_OPACITY_PERCENT = 15
         const val MAX_OPACITY_PERCENT = 95
         const val BLUR_FALLBACK_ALPHA_BOOST = 0.24f
 
-        const val DEFAULT_REFRACTION_PERCENT = 65
+        const val DEFAULT_REFRACTION_PERCENT = 72
         const val MIN_REFRACTION_PERCENT = 0
         const val MAX_REFRACTION_PERCENT = 100
         const val MAX_REFRACTION_DP = 26f
@@ -123,7 +123,7 @@ data class OverlayAppearance(
         val ALLOWED_BUBBLE_SIZES_DP: List<Int> = listOf(36, 42, 48, 54)
         const val SQUIRCLE_RADIUS_RATIO = 0.31f
 
-        const val DEFAULT_IDLE_DIM_PERCENT = 78
+        const val DEFAULT_IDLE_DIM_PERCENT = 86
         const val MIN_IDLE_DIM_PERCENT = 30
         const val MAX_IDLE_DIM_PERCENT = 100
 
@@ -158,17 +158,12 @@ data class FreeEdgePosition(
     )
 
     companion object {
-        const val DEFAULT_Y_FRACTION = 0.62f
+        const val DEFAULT_Y_FRACTION = 0.56f
         const val MIN_Y_FRACTION = 0.08f
         const val MAX_Y_FRACTION = 0.88f
 
         val Default = FreeEdgePosition()
 
-        /**
-         * One-time backward migration from legacy `dock_slot` SharedPreferences key
-         * when `overlay_y_fraction` is absent.
-         * Returns Default (isRightEdge=true, yFraction=0.62f) when slotKey is null/blank/unknown.
-         */
         fun fromLegacyDockSlotKey(slotKey: String?): FreeEdgePosition = when (slotKey) {
             "right_top" -> FreeEdgePosition(isRightEdge = true, yFraction = 0.25f)
             "right_mid" -> FreeEdgePosition(isRightEdge = true, yFraction = 0.48f)

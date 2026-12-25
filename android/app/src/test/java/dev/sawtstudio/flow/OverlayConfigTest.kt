@@ -11,13 +11,13 @@ class OverlayConfigTest {
     fun defaultAppearanceMatchesContractA() {
         val d = OverlayAppearance.Default
         assertEquals(55, d.blurPercent)
-        assertEquals(62, d.opacityPercent)
-        assertEquals(65, d.refractionPercent)
+        assertEquals(58, d.opacityPercent)
+        assertEquals(72, d.refractionPercent)
         assertEquals(42, d.bubbleSizeDp)
-        assertTrue(d.autoShrinkEnabled)
+        assertFalse(d.autoShrinkEnabled)
         assertEquals(ShrinkMode.MINI_ICON, d.autoShrinkMode)
-        assertTrue(d.shrinkInSearchFields)
-        assertEquals(78, d.idleDimPercent)
+        assertFalse(d.shrinkInSearchFields)
+        assertEquals(86, d.idleDimPercent)
         assertEquals(GlassStyle.AUTO, d.glassStyle)
         assertEquals(15, d.snoozeMinutes)
         assertTrue(d.showOnlyOnInput)
@@ -113,12 +113,12 @@ class OverlayConfigTest {
 
     @Test
     fun freeEdgePositionClampsBoundsAndNan() {
-        assertEquals(0.62f, FreeEdgePosition.Default.yFraction, 0.0001f)
+        assertEquals(0.56f, FreeEdgePosition.Default.yFraction, 0.0001f)
         assertTrue(FreeEdgePosition.Default.isRightEdge)
 
         assertEquals(0.08f, FreeEdgePosition(yFraction = 0.0f).sanitized().yFraction, 0.0001f)
         assertEquals(0.88f, FreeEdgePosition(yFraction = 1.0f).sanitized().yFraction, 0.0001f)
-        assertEquals(0.62f, FreeEdgePosition(yFraction = Float.NaN).sanitized().yFraction, 0.0001f)
+        assertEquals(0.56f, FreeEdgePosition(yFraction = Float.NaN).sanitized().yFraction, 0.0001f)
         assertEquals(0.08f, FreeEdgePosition(yFraction = Float.NEGATIVE_INFINITY).sanitized().yFraction, 0.0001f)
         assertEquals(0.88f, FreeEdgePosition(yFraction = Float.POSITIVE_INFINITY).sanitized().yFraction, 0.0001f)
     }
@@ -132,10 +132,10 @@ class OverlayConfigTest {
         assertEquals(FreeEdgePosition(false, 0.48f), FreeEdgePosition.fromLegacyDockSlotKey("left_mid"))
         assertEquals(FreeEdgePosition(false, 0.72f), FreeEdgePosition.fromLegacyDockSlotKey("left_bottom"))
 
-        // Fresh install / unknown key uses new Contract A default (true, 0.62f)
-        assertEquals(FreeEdgePosition(true, 0.62f), FreeEdgePosition.fromLegacyDockSlotKey(null))
-        assertEquals(FreeEdgePosition(true, 0.62f), FreeEdgePosition.fromLegacyDockSlotKey(""))
-        assertEquals(FreeEdgePosition(true, 0.62f), FreeEdgePosition.fromLegacyDockSlotKey("invalid_slot"))
+        // Fresh install / unknown key uses new Contract A default (true, 0.56f)
+        assertEquals(FreeEdgePosition(true, 0.56f), FreeEdgePosition.fromLegacyDockSlotKey(null))
+        assertEquals(FreeEdgePosition(true, 0.56f), FreeEdgePosition.fromLegacyDockSlotKey(""))
+        assertEquals(FreeEdgePosition(true, 0.56f), FreeEdgePosition.fromLegacyDockSlotKey("invalid_slot"))
     }
 
     @Test
