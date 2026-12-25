@@ -46,8 +46,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -156,7 +158,7 @@ fun SawtFlowApp() {
 
     LaunchedEffect(hasMic, hasOverlay, userStoppedManually, isSnoozed) {
         if (hasMic && hasOverlay && !FloatingPillService.running.value && !userStoppedManually && !isSnoozed) {
-            FloatingPillService.start(context)
+            runCatching { FloatingPillService.start(context) }
         }
     }
 
@@ -169,8 +171,11 @@ fun SawtFlowApp() {
     ) {}
 
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
         }
     }
 
@@ -201,7 +206,7 @@ fun SawtFlowApp() {
             userStoppedManually = false
             DictationVault.endSnooze(context)
             SoundCuePlayer.playStart(context)
-            FloatingPillService.start(context)
+            runCatching { FloatingPillService.start(context) }
         } else {
             userStoppedManually = true
             SoundCuePlayer.playCancel(context)
@@ -209,7 +214,7 @@ fun SawtFlowApp() {
         }
     }
 
-    // Live GPU GraphicsLayer capturing scrolling content so floating Liquid Glass chrome refracts it!
+    // Live GPU GraphicsLayer capturing scrolling content so Layer 2 floating Liquid Glass chrome refracts it!
     val contentLayer = rememberGraphicsLayer()
     val backdrops = remember(contentLayer) { LiquidGlassBackdrops(contentLayer = contentLayer) }
 
@@ -224,22 +229,28 @@ fun SawtFlowApp() {
     )
 
     CompositionLocalProvider(
-        LocalLayoutDirection provides if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr,
-        LocalLiquidGlassBackdrops provides backdrops
+        LocalLayoutDirection provides if (isAr) LayoutDirection.Rtl else LayoutDirection.Ltr
     ) {
         MaterialTheme(colorScheme = colorScheme) {
             Box(modifier = Modifier.fillMaxSize()) {
-                // LAYER 1: Content Layer recorded into contentLayer for real Liquid Glass refraction
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            contentLayer.record {
-                                this@drawWithContent.drawContent()
+                // LAYER 1: Content Layer recorded into contentLayer.
+                // LocalLiquidGlassBackdrops MUST be null here so no child can recursively draw contentLayer into itself!
+                CompositionLocalProvider(LocalLiquidGlassBackdrops provides null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithContent {
+                                backdrops.isRecording = true
+                                try {
+                                    contentLayer.record {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } finally {
+                                    backdrops.isRecording = false
+                                }
+                                drawLayer(contentLayer)
                             }
-                            drawLayer(contentLayer)
-                        }
-                ) {
+                    ) {
                     SawtStudioCanvas()
 
                     Column(
@@ -405,8 +416,8 @@ fun SawtFlowApp() {
                                             SoundCuePlayer.playConfirm(context)
                                             testRecording = false
                                             testProcessing = true
-                                            val (pcmFloat, _) = testRecorder.stop()
                                             scope.launch {
+                                                val (pcmFloat, _) = withContext(Dispatchers.IO) { testRecorder.stop() }
                                                 val mFile = ModelManager.modelFile(context, activeModel)
                                                 if (mFile != null && SawtNativeEngine.loadedModelId != activeModel) {
                                                     SawtNativeEngine.loadModel(activeModel, mFile.absolutePath)
@@ -549,8 +560,9 @@ fun SawtFlowApp() {
                         }
                     }
                 }
+                }
 
-                // LAYER 2: Floating Real AGSL Liquid Glass Bottom Dock (physically refracts scrolled content!)
+                // LAYER 2: Floating Real AGSL Liquid Glass Bottom Dock (strictly outside Layer 1, safe to refract contentLayer!)
                 val navTabs = remember(isAr) {
                     listOf(
                         Triple(0, Icons.Rounded.Home, if (isAr) "الرئيسية" else "Home"),
@@ -558,23 +570,25 @@ fun SawtFlowApp() {
                         Triple(2, Icons.Rounded.Tune, if (isAr) "الإعدادات" else "Settings")
                     )
                 }
-                LiquidGlassTabBar(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(horizontal = 22.dp, vertical = 14.dp)
-                        .fillMaxWidth(),
-                    tabs = navTabs,
-                    selectedIndex = selectedTab,
-                    onSelect = { idx ->
-                        SoundCuePlayer.playSnapTick(context)
-                        if (idx == 0 || idx == 2) {
-                            hasOverlay = Settings.canDrawOverlays(context)
-                            hasAccessibility = SawtAccessibilityService.isEnabled(context)
+                CompositionLocalProvider(LocalLiquidGlassBackdrops provides backdrops) {
+                    LiquidGlassTabBar(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 22.dp, vertical = 14.dp)
+                            .fillMaxWidth(),
+                        tabs = navTabs,
+                        selectedIndex = selectedTab,
+                        onSelect = { idx ->
+                            SoundCuePlayer.playSnapTick(context)
+                            if (idx == 0 || idx == 2) {
+                                hasOverlay = Settings.canDrawOverlays(context)
+                                hasAccessibility = SawtAccessibilityService.isEnabled(context)
+                            }
+                            selectedTab = idx
                         }
-                        selectedTab = idx
-                    }
-                )
+                    )
+                }
             }
         }
     }
@@ -1004,6 +1018,7 @@ private fun BubbleOpticsScreen(
     onReset: () -> Unit
 ) {
     val previewBackdrop = rememberGraphicsLayer()
+    val previewRecording = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
 
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1055,8 +1070,13 @@ private fun BubbleOpticsScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .drawWithContent {
-                                previewBackdrop.record {
-                                    this@drawWithContent.drawContent()
+                                previewRecording.set(true)
+                                try {
+                                    previewBackdrop.record {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                } finally {
+                                    previewRecording.set(false)
                                 }
                                 drawLayer(previewBackdrop)
                             }
@@ -1130,7 +1150,8 @@ private fun BubbleOpticsScreen(
                         refractionAmount = (appearance.refractionStrengthDp() * 1.05f).dp,
                         dispersion = appearance.refractionNormalized() * 1.15f,
                         highlightAlpha = 0.68f,
-                        customBackdropLayer = previewBackdrop
+                        customBackdropLayer = previewBackdrop,
+                        isCustomBackdropRecording = { previewRecording.get() }
                     ) {
                         SawtMascotAnimated(
                             modifier = Modifier.fillMaxSize().padding(5.dp),
@@ -1186,7 +1207,7 @@ private fun BubbleOpticsScreen(
                         GlassStyle.AUTO to (if (isAr) "تلقائي" else "Auto"),
                         GlassStyle.CLEAR_LIGHT to (if (isAr) "شفاف" else "Clear"),
                         GlassStyle.OBSIDIAN_DARK to (if (isAr) "داكن" else "Dark"),
-                        GlassStyle.VERMILION_TINT to (if (isAr) "صَوت" else "Brand")
+                        GlassStyle.VERMILION_TINT to (if (isAr) "قرمزي" else "Brand")
                     )
                     styles.forEach { (style, label) ->
                         val active = appearance.glassStyle == style
@@ -1486,8 +1507,8 @@ private fun SettingsAndModelsScreen(
                 )
                 HorizontalDivider(color = SurfaceHairline, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
                 SettingToggleRow(
-                    label = if (isAr) "أصوات التفاعل الناعمة" else "Subtle tactile sounds",
-                    subtitle = if (isAr) "نغمة ناعمة هادئة عند البدء والإنهاء" else "Soft studio droplets on start & finish",
+                    label = if (isAr) "أصوات التفاعل الاستوديو" else "Studio tactile SFX",
+                    subtitle = if (isAr) "أصوات SFX ناعمة من ElevenLabs عند البدء والإنهاء" else "Subtle ElevenLabs studio SFX on start & finish",
                     checked = soundCues,
                     onCheckedChange = onSoundCuesChange
                 )

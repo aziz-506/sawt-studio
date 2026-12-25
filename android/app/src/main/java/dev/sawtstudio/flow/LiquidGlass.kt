@@ -70,9 +70,12 @@ import kotlin.math.roundToInt
  * - Strictly premultiplied `half4` output from all shaders.
  * - Clean graceful degradation on Android 8–12 (API < 33).
  */
-data class LiquidGlassBackdrops(
+class LiquidGlassBackdrops(
     val contentLayer: GraphicsLayer
-)
+) {
+    @Volatile
+    var isRecording: Boolean = false
+}
 
 val LocalLiquidGlassBackdrops = staticCompositionLocalOf<LiquidGlassBackdrops?> { null }
 
@@ -163,7 +166,7 @@ half4 main(float2 coord) {
 }
 """
 
-// Directional bevel specular highlight shader (strictly premultiplied half4)
+// Directional bevel specular highlight shader (strictly premultiplied half4; pow base clamped >= 0.0001 for Adreno)
 private const val LIQUID_GLASS_HIGHLIGHT_AGSL = """
 uniform float2 size;
 uniform float cornerRadius;
@@ -182,7 +185,7 @@ half4 main(float2 coord) {
     float2 grad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
     float2 lightNormal = float2(cos(angle), sin(angle));
     float d = dot(grad, lightNormal);
-    float intensity = pow(clamp(abs(d), 0.0, 1.0), max(falloff, 0.5));
+    float intensity = pow(clamp(abs(d), 0.0001, 1.0), max(falloff, 0.5));
     float a = clamp(highlightColor.a * intensity, 0.0, 1.0);
     return half4(half3(highlightColor.rgb * a), half(a));
 }
@@ -259,8 +262,11 @@ fun SawtStudioCanvas(modifier: Modifier = Modifier) {
 }
 
 /**
- * Genuine GPU-Refracted Liquid Glass Surface (for floating chrome, pills, buttons, switches, sliders,
- * and interactive preview lenses — NOT for bulk content cards, per iOS 26 HIG).
+ * Genuine GPU-Refracted Liquid Glass Surface:
+ * - For floating chrome (LiquidGlassTabBar & live Bubble Preview) that sits strictly OUTSIDE
+ *   the backdrop's `record { ... }` pass: performs live 7-band GPU AGSL backdrop refraction!
+ * - For in-content controls inside Layer 1 (where `sourceLayer == null` so RenderNode recursion
+ *   is structurally impossible): renders crisp translucent optical glass with dome sheen + AGSL bevel!
  */
 @Composable
 fun LiquidGlassSurface(
@@ -273,6 +279,7 @@ fun LiquidGlassSurface(
     dispersion: Float = 0.85f,
     highlightAlpha: Float = 0.52f,
     customBackdropLayer: GraphicsLayer? = null,
+    isCustomBackdropRecording: () -> Boolean = { false },
     pressBoost: Float = 0f,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -289,8 +296,8 @@ fun LiquidGlassSurface(
     val refractHPx = with(density) { refractionHeight.toPx() }
     val refractAmtPx = with(density) { refractionAmount.toPx() } * (1f + pressBoost * 0.25f)
 
-    val renderFx = remember(boxSize, cornerPx, blurPx, refractHPx, refractAmtPx, dispersion) {
-        buildLiquidGlassRenderEffect(
+    val renderFx = remember(sourceLayer, boxSize, cornerPx, blurPx, refractHPx, refractAmtPx, dispersion) {
+        if (sourceLayer == null) null else buildLiquidGlassRenderEffect(
             widthPx = boxSize.width.toFloat(),
             heightPx = boxSize.height.toFloat(),
             cornerRadiusPx = cornerPx,
@@ -310,7 +317,7 @@ fun LiquidGlassSurface(
             }
             .clip(shape)
     ) {
-        // 1. Live refracted backdrop layer (or clean frosted fallback on API 26-32)
+        // 1. Live refracted backdrop layer (strictly guarded against RenderNode self-recursion!)
         if (sourceLayer != null && renderFx != null && boxSize.width > 0 && boxSize.height > 0) {
             Box(
                 modifier = Modifier
@@ -321,13 +328,24 @@ fun LiquidGlassSurface(
                         renderEffect = renderFx
                     }
                     .drawBehind {
-                        if (sourceLayer.size.width > 0 && sourceLayer.size.height > 0) {
-                            // If using a local customBackdropLayer, draw directly at (0,0); if global, offset by -rootPos
-                            if (customBackdropLayer != null) {
-                                drawLayer(sourceLayer)
-                            } else {
-                                translate(left = -rootPos.x, top = -rootPos.y) {
-                                    drawLayer(sourceLayer)
+                        val busy = if (customBackdropLayer != null) {
+                            isCustomBackdropRecording()
+                        } else {
+                            backdrops?.isRecording == true
+                        }
+                        if (!busy && sourceLayer.size.width > 0 && sourceLayer.size.height > 0) {
+                            runCatching {
+                                if (customBackdropLayer != null) {
+                                    // Center-align sibling preview backdrop directly behind the floating bubble
+                                    val dx = -((sourceLayer.size.width - size.width) * 0.5f)
+                                    val dy = -((sourceLayer.size.height - size.height) * 0.5f)
+                                    translate(left = dx, top = dy) {
+                                        drawLayer(sourceLayer)
+                                    }
+                                } else {
+                                    translate(left = -rootPos.x, top = -rootPos.y) {
+                                        drawLayer(sourceLayer)
+                                    }
                                 }
                             }
                         }
@@ -347,14 +365,31 @@ fun LiquidGlassSurface(
                     )
             )
         } else {
+            // Crisp translucent optical glass dome sheen for in-content controls & API 26-32 devices
+            val topAlpha = (tintColor.alpha + 0.10f + pressBoost * 0.12f).coerceIn(0.14f, 0.96f)
+            val botAlpha = (tintColor.alpha * 0.84f).coerceIn(0.08f, 0.90f)
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                tintColor.copy(alpha = (tintColor.alpha + 0.24f).coerceAtMost(0.92f)),
-                                Color(0xCC161312)
+                                tintColor.copy(alpha = topAlpha),
+                                tintColor.copy(alpha = botAlpha)
+                            )
+                        )
+                    )
+            )
+            // Delicate top-dome Apple glass light reflection
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = 0.16f + pressBoost * 0.10f),
+                                0.45f to Color.White.copy(alpha = 0.03f),
+                                1.0f to Color.Transparent
                             )
                         )
                     )
