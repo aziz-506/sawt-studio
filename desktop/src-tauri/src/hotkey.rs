@@ -106,31 +106,47 @@ pub fn start_windows_ctrl_win_hook<F>(flags: Arc<HotkeyFlags>, on_action: F)
 where
     F: Fn(HotkeyAction) + Send + Sync + 'static,
 {
-    use std::sync::OnceLock;
+    use std::sync::{mpsc, OnceLock};
     use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, KEYEVENTF_KEYUP, VK_LCONTROL, VK_LWIN, VK_RCONTROL, VK_RWIN,
+        keybd_event, GetAsyncKeyState, KEYEVENTF_KEYUP, VK_LCONTROL, VK_LWIN, VK_RCONTROL, VK_RWIN,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
         KBDLLHOOKSTRUCT, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
     };
 
+    const LLKHF_INJECTED_FLAG: u32 = 0x0000_0010;
+
     struct HookState {
         flags: Arc<HotkeyFlags>,
-        cb: Box<dyn Fn(HotkeyAction) + Send + Sync>,
+        tx: mpsc::Sender<HotkeyAction>,
         ctrl_down: AtomicBool,
         win_down: AtomicBool,
         combo_active: AtomicBool,
     }
 
     static HOOK_STATE: OnceLock<HookState> = OnceLock::new();
-    let _ = HOOK_STATE.set(HookState {
-        flags,
-        cb: Box::new(on_action),
-        ctrl_down: AtomicBool::new(false),
-        win_down: AtomicBool::new(false),
-        combo_active: AtomicBool::new(false),
+    let (tx, rx) = mpsc::channel::<HotkeyAction>();
+    if HOOK_STATE
+        .set(HookState {
+            flags,
+            tx,
+            ctrl_down: AtomicBool::new(false),
+            win_down: AtomicBool::new(false),
+            combo_active: AtomicBool::new(false),
+        })
+        .is_err()
+    {
+        return;
+    }
+
+    // Dedicated worker thread executes dictation callbacks off the WH_KEYBOARD_LL hook thread
+    // so Windows never triggers LowLevelHooksTimeout (~300ms) and never silently unhooks Ctrl+Win.
+    std::thread::spawn(move || {
+        while let Ok(action) = rx.recv() {
+            on_action(action);
+        }
     });
 
     unsafe extern "system" fn ll_keyboard_proc(
@@ -142,41 +158,53 @@ where
             if let Some(st) = HOOK_STATE.get() {
                 if st.flags.ctrl_win_enabled.load(Ordering::Relaxed) {
                     let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
-                    let vk = kb.vkCode as u16;
-                    let is_down = wparam as u32 == WM_KEYDOWN || wparam as u32 == WM_SYSKEYDOWN;
-                    let is_up = wparam as u32 == WM_KEYUP || wparam as u32 == WM_SYSKEYUP;
+                    // Ignore our own synthetic keybd_event / enigo Ctrl+V / Ctrl+Z events
+                    if (kb.flags & LLKHF_INJECTED_FLAG) == 0 {
+                        let vk = kb.vkCode as u16;
+                        let is_down =
+                            wparam as u32 == WM_KEYDOWN || wparam as u32 == WM_SYSKEYDOWN;
+                        let is_up = wparam as u32 == WM_KEYUP || wparam as u32 == WM_SYSKEYUP;
 
-                    if vk == VK_LCONTROL || vk == VK_RCONTROL {
-                        if is_down {
-                            st.ctrl_down.store(true, Ordering::SeqCst);
-                        } else if is_up {
-                            st.ctrl_down.store(false, Ordering::SeqCst);
+                        if vk == VK_LCONTROL || vk == VK_RCONTROL {
+                            if is_down {
+                                st.ctrl_down.store(true, Ordering::SeqCst);
+                                // Resync Win state in case a previous Win-up happened in UAC/lock screen
+                                let win_now = (GetAsyncKeyState(VK_LWIN as i32) as u16 & 0x8000) != 0
+                                    || (GetAsyncKeyState(VK_RWIN as i32) as u16 & 0x8000) != 0;
+                                st.win_down.store(win_now, Ordering::SeqCst);
+                            } else if is_up {
+                                st.ctrl_down.store(false, Ordering::SeqCst);
+                            }
+                        } else if vk == VK_LWIN || vk == VK_RWIN {
+                            if is_down {
+                                st.win_down.store(true, Ordering::SeqCst);
+                                let ctrl_now = (GetAsyncKeyState(VK_LCONTROL as i32) as u16 & 0x8000) != 0
+                                    || (GetAsyncKeyState(VK_RCONTROL as i32) as u16 & 0x8000) != 0;
+                                st.ctrl_down.store(ctrl_now, Ordering::SeqCst);
+                            } else if is_up {
+                                st.win_down.store(false, Ordering::SeqCst);
+                            }
                         }
-                    } else if vk == VK_LWIN || vk == VK_RWIN {
-                        if is_down {
-                            st.win_down.store(true, Ordering::SeqCst);
-                        } else if is_up {
-                            st.win_down.store(false, Ordering::SeqCst);
-                        }
-                    }
 
-                    let both_now =
-                        st.ctrl_down.load(Ordering::SeqCst) && st.win_down.load(Ordering::SeqCst);
-                    let was_active = st.combo_active.load(Ordering::SeqCst);
+                        let both_now = st.ctrl_down.load(Ordering::SeqCst)
+                            && st.win_down.load(Ordering::SeqCst);
+                        let was_active = st.combo_active.load(Ordering::SeqCst);
 
-                    if both_now && !was_active {
-                        st.combo_active.store(true, Ordering::SeqCst);
-                        // Suppress Windows Start Menu popup on Win key release
-                        keybd_event(0xFF, 0, KEYEVENTF_KEYUP, 0);
-                        if st.flags.hold_mode.load(Ordering::Relaxed) {
-                            (st.cb)(HotkeyAction::HoldStart);
-                        } else {
-                            (st.cb)(HotkeyAction::ToggleDictation);
-                        }
-                    } else if !both_now && was_active {
-                        st.combo_active.store(false, Ordering::SeqCst);
-                        if st.flags.hold_mode.load(Ordering::Relaxed) {
-                            (st.cb)(HotkeyAction::HoldStop);
+                        if both_now && !was_active {
+                            st.combo_active.store(true, Ordering::SeqCst);
+                            // Suppress Windows Start Menu popup on Win key release
+                            keybd_event(0xFF, 0, KEYEVENTF_KEYUP, 0);
+                            let action = if st.flags.hold_mode.load(Ordering::Relaxed) {
+                                HotkeyAction::HoldStart
+                            } else {
+                                HotkeyAction::ToggleDictation
+                            };
+                            let _ = st.tx.send(action);
+                        } else if !both_now && was_active {
+                            st.combo_active.store(false, Ordering::SeqCst);
+                            if st.flags.hold_mode.load(Ordering::Relaxed) {
+                                let _ = st.tx.send(HotkeyAction::HoldStop);
+                            }
                         }
                     }
                 }
@@ -186,7 +214,8 @@ where
     }
 
     std::thread::spawn(move || unsafe {
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), std::ptr::null_mut(), 0);
+        let hook =
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(ll_keyboard_proc), std::ptr::null_mut(), 0);
         if hook.is_null() {
             eprintln!("[sawt-hotkey] Failed to install Windows WH_KEYBOARD_LL hook");
             return;

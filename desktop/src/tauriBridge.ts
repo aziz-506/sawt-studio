@@ -169,6 +169,20 @@ function buildSeedSnapshot(): AppSnapshot {
 
 export const PREVIEW_SNAPSHOT: AppSnapshot = buildSeedSnapshot()
 
+export const EMPTY_DESKTOP_SNAPSHOT: AppSnapshot = {
+  config: {
+    ...DEFAULT_CONFIG,
+    dictionary: [],
+    snippets: [],
+  },
+  runtimeReady: false,
+  loadedModel: null,
+  isRecording: false,
+  isTranscribing: false,
+  models: PREVIEW_SNAPSHOT.models.map((m) => ({ ...m, downloaded: false, loaded: false })),
+  history: [],
+}
+
 export function pillFromConfig(
   cfg: AppConfig,
   status: PillStatus,
@@ -571,13 +585,29 @@ export const desktopApi = {
   downloadModel: async (modelId: string): Promise<AppSnapshot> => {
     if (!isTauriEnv()) {
       ensureMockChannel()
-      for (const pct of [25, 65, 100]) {
-        emitMockDownload({ modelId, stage: pct < 100 ? 'Downloading GGUF…' : 'Ready', percent: pct })
+      const prev = loadMockSnapshot()
+      const target = prev.models.find((m) => m.id === modelId)
+      const totalMb = target?.sizeMb ?? 335
+      const steps = [
+        { pct: 12, stage: 'runtime', dl: 14, tot: 18 },
+        { pct: 48, stage: 'model', dl: Math.round(totalMb * 0.45), tot: totalMb },
+        { pct: 88, stage: 'model', dl: Math.round(totalMb * 0.92), tot: totalMb },
+        { pct: 97, stage: 'loading', dl: totalMb, tot: totalMb },
+        { pct: 100, stage: 'ready', dl: totalMb, tot: totalMb },
+      ]
+      for (const s of steps) {
+        emitMockDownload({
+          modelId,
+          stage: s.stage,
+          percent: s.pct,
+          downloadedMb: s.dl,
+          totalMb: s.tot,
+        })
         await new Promise((r) => window.setTimeout(r, 140))
       }
-      const prev = loadMockSnapshot()
       const updated: AppSnapshot = {
         ...prev,
+        runtimeReady: true,
         loadedModel: modelId,
         config: { ...prev.config, activeModel: modelId },
         models: prev.models.map((m) =>

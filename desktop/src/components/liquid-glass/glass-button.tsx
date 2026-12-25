@@ -51,9 +51,9 @@ export function GlassButton({
   icon,
   iconPosition = 'end',
   tint,
-  pull = true,
+  pull = false,
   asChild = false,
-  tempo,
+  tempo = 'quick',
   className = '',
   type = 'button',
   ...rest

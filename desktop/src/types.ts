@@ -116,4 +116,6 @@ export interface DownloadProgressPayload {
   modelId: string
   stage: string
   percent: number
+  downloadedMb?: number
+  totalMb?: number
 }

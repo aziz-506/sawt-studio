@@ -25,8 +25,6 @@ import {
   Undo02Icon,
 } from '@hugeicons/core-free-icons'
 import {
-  GlassActionButton,
-  GlassBadge,
   GlassButton,
   GlassButtonGroup,
   GlassButtonGroupItem,
@@ -47,6 +45,8 @@ import {
   applyPostProcessPreview,
   DEFAULT_CONFIG,
   desktopApi,
+  EMPTY_DESKTOP_SNAPSHOT,
+  isTauriEnv,
   PREVIEW_SNAPSHOT,
 } from '@/tauriBridge'
 import type {
@@ -78,6 +78,23 @@ const HOTKEYS = [
 ]
 
 const TAB_HIGHLIGHT = 'bg-[#FF421C]/16 dark:bg-[#FF421C]/32'
+
+function formatDownloadStage(stage: string, isAr: boolean): string {
+  switch (stage) {
+    case 'runtime':
+      return isAr ? 'جاري تحميل محرك transcribe.cpp…' : 'Downloading transcribe.cpp engine…'
+    case 'extracting':
+      return isAr ? 'جاري فك ضغط وتجهيز المحرك…' : 'Extracting native engine…'
+    case 'model':
+      return isAr ? 'جاري تحميل النموذج من Hugging Face…' : 'Downloading model from Hugging Face…'
+    case 'loading':
+      return isAr ? 'جاري تفعيل النموذج محلياً…' : 'Loading model locally…'
+    case 'ready':
+      return isAr ? 'جاهز للاستخدام' : 'Ready'
+    default:
+      return stage
+  }
+}
 
 function countWords(text: string): number {
   const trimmed = text.trim()
@@ -114,10 +131,17 @@ function formatEntryTime(iso: string, isAr: boolean): string {
 }
 
 export default function App() {
-  const [snap, setSnap] = useState<AppSnapshot>(PREVIEW_SNAPSHOT)
+  const [snap, setSnap] = useState<AppSnapshot>(() =>
+    isTauriEnv() ? EMPTY_DESKTOP_SNAPSHOT : PREVIEW_SNAPSHOT,
+  )
   const [tab, setTab] = useState<HubTab>('home')
   const [search, setSearch] = useState('')
   const [dlProgress, setDlProgress] = useState<DownloadProgressPayload | null>(null)
+  const [downloadingModelId, setDownloadingModelId] = useState<string | null>(null)
+  const [activatingModelId, setActivatingModelId] = useState<string | null>(null)
+  const [downloadError, setDownloadError] = useState<{ modelId: string; message: string } | null>(
+    null,
+  )
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [previewState, setPreviewState] = useState<PillStatus>('recording')
@@ -166,7 +190,12 @@ export default function App() {
 
   // Load state & subscribe to Tauri / mock reactive events
   useEffect(() => {
-    void desktopApi.getState().then(setSnap)
+    void desktopApi
+      .getState()
+      .then(setSnap)
+      .catch((e) => {
+        toast.error(String(e))
+      })
     let unState: (() => void) | undefined
     let unDl: (() => void) | undefined
     let unTab: (() => void) | undefined
@@ -174,16 +203,20 @@ export default function App() {
     void desktopApi.onState(setSnap).then((u) => {
       unState = u
     })
-    void desktopApi.onDownloadProgress((p) => {
-      setDlProgress(p.percent >= 100 ? null : p)
-    }).then((u) => {
-      unDl = u
-    })
-    void desktopApi.onOpenTab((nextTab) => {
-      setTab(nextTab)
-    }).then((u) => {
-      unTab = u
-    })
+    void desktopApi
+      .onDownloadProgress((p) => {
+        setDlProgress(p.percent >= 100 ? null : p)
+      })
+      .then((u) => {
+        unDl = u
+      })
+    void desktopApi
+      .onOpenTab((nextTab) => {
+        setTab(nextTab)
+      })
+      .then((u) => {
+        unTab = u
+      })
 
     return () => {
       unState?.()
@@ -253,22 +286,61 @@ export default function App() {
   }, [isAr, cfg.style, cfg.dictionary, cfg.snippets])
 
   const handleDownloadModel = async (id: string) => {
+    if (downloadingModelId) return
+    const target = snap.models.find((m) => m.id === id)
+    setDownloadError(null)
+    setDownloadingModelId(id)
+    setDlProgress({
+      modelId: id,
+      stage: snap.runtimeReady ? 'model' : 'runtime',
+      percent: 1,
+      downloadedMb: 0,
+      totalMb: snap.runtimeReady ? (target?.sizeMb ?? 335) : 18,
+    })
     try {
-      toast.info(isAr ? 'بدأ التحميل من Hugging Face…' : 'Downloading model from Hugging Face…')
+      toast.info(
+        isAr
+          ? 'بدأ التحميل المحلي من Hugging Face…'
+          : 'Starting local download from Hugging Face…',
+      )
       const next = await desktopApi.downloadModel(id)
       setSnap(next)
-      setDlProgress(null)
+      setDownloadError(null)
       toast.success(isAr ? 'تم تحميل وتفعيل النموذج بنجاح' : 'Model downloaded and activated')
     } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setDownloadError({ modelId: id, message: msg })
+      toast.error(msg)
+      // Always sync snapshot so a downloaded model still reflects on-disk state even if load failed
+      void desktopApi.getState().then(setSnap).catch(() => {})
+    } finally {
+      setDownloadingModelId(null)
       setDlProgress(null)
-      toast.error(String(e))
-      throw e
+    }
+  }
+
+  const handleLoadModel = async (id: string) => {
+    if (activatingModelId || downloadingModelId) return
+    setDownloadError(null)
+    setActivatingModelId(id)
+    try {
+      const next = await desktopApi.loadModel(id)
+      setSnap(next)
+      toast.success(isAr ? 'تم تفعيل النموذج بنجاح' : 'Model activated')
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      setDownloadError({ modelId: id, message: msg })
+      toast.error(msg)
+    } finally {
+      setActivatingModelId(null)
     }
   }
 
   const handleToggleDictation = async () => {
     try {
-      playChime(snap.isRecording ? 'confirm' : 'start', cfg.soundEnabled)
+      if (!isTauriEnv()) {
+        playChime(snap.isRecording ? 'confirm' : 'start', cfg.soundEnabled)
+      }
       await desktopApi.toggleDictation()
     } catch (e) {
       toast.error(String(e))
@@ -303,7 +375,7 @@ export default function App() {
         ...prev,
         config: { ...prev.config, snoozeUntilMs: 0 },
       }))
-      toast.success(isAr ? 'تم إيقاظ شريط صَوت فلو' : 'Sawt Flow Bar awake')
+      toast.success(isAr ? 'تم إيقاظ شريط Sawt Flow' : 'Sawt Flow Bar awake')
     } catch (e) {
       toast.error(String(e))
     }
@@ -437,8 +509,6 @@ export default function App() {
     },
   ]
 
-  const firstUndownloadedModelId = snap.models.find((m) => !m.downloaded)?.id ?? null
-
   return (
     <GlassSurfaceProvider surface="hybrid">
       <GlassStyles />
@@ -457,12 +527,15 @@ export default function App() {
             />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-extrabold tracking-tight">
-                  {isAr ? 'صَوت فلو' : 'Sawt Flow'}
+                <span dir="ltr" className="truncate text-sm font-extrabold tracking-tight">
+                  Sawt Flow
                 </span>
-                <GlassBadge className="sawt-glass-badge-vermilion" dotColor="#FFD2C7" tint={0.86}>
-                  v1.6
-                </GlassBadge>
+                <span
+                  dir="ltr"
+                  className="sawt-mono inline-flex shrink-0 items-center gap-1 rounded-full bg-[#FF421C] px-2 py-0.5 text-[10px] font-bold leading-none text-white"
+                >
+                  v1.9.1
+                </span>
               </div>
               <div className="mt-0.5 text-[11px] text-[#6E635F] dark:text-[#A69C98]">
                 {isAr ? 'إملاء محلي · Cohere 2.0' : 'Offline · Cohere 2.0'}
@@ -549,7 +622,7 @@ export default function App() {
                   </span>
                   <div>
                     <div className="text-sm font-bold">
-                      {isAr ? 'شريط صَوت فلو في وضع النوم المؤقت' : 'Sawt Flow Bar is snoozed'}
+                      {isAr ? 'شريط Sawt Flow في وضع النوم المؤقت' : 'Sawt Flow Bar is snoozed'}
                     </div>
                     <div className="text-xs text-[#6E635F] dark:text-[#C5BBB6]">
                       {isAr ? 'سيعود تلقائياً بعد ' : 'Auto-wakes in '}
@@ -650,44 +723,71 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Actionable Model Download Banner (ONLY if active model not yet downloaded) */}
-                {activeModelObj && !activeModelObj.downloaded && (
-                  <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#FF421C]/50 bg-[#FFFFFF] p-4 dark:bg-[#161210]">
-                    <div className="min-w-0 flex-1">
-                      <h2 className="text-sm font-extrabold">
-                        {isAr
-                          ? `حمّل نموذج ${activeModelObj.nameAr} (${activeModelObj.sizeMb} MB)`
-                          : `Download ${activeModelObj.nameEn} (${activeModelObj.sizeMb} MB)`}
-                      </h2>
-                      <p className="mt-0.5 text-xs text-[#6E635F] dark:text-[#A69C98]">
-                        {isAr
-                          ? 'يُحمّل مرة واحدة ويعمل محلياً 100% بدون إنترنت.'
-                          : 'One-time download from Hugging Face — runs 100% locally offline.'}
-                      </p>
-                      {dlProgress && (
-                        <div className="mt-2.5 max-w-xs">
-                          <div className="h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                            <div
-                              className="h-full bg-[#FF421C] transition-all"
-                              style={{ width: `${dlProgress.percent}%` }}
-                            />
+                {/* Actionable Model Download Banner (if active model OR native runtime not yet ready) */}
+                {activeModelObj && (!activeModelObj.downloaded || !snap.runtimeReady) && (
+                  <div className="space-y-3 rounded-2xl border border-[#FF421C]/50 bg-[#FFFFFF] p-4 dark:bg-[#161210]">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <h2 className="text-sm font-extrabold">
+                          {isAr
+                            ? `حمّل نموذج ${activeModelObj.nameAr} (${activeModelObj.sizeMb} MB)`
+                            : `Download ${activeModelObj.nameEn} (${activeModelObj.sizeMb} MB)`}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-[#6E635F] dark:text-[#A69C98]">
+                          {isAr
+                            ? 'يُحمّل مرة واحدة مع محرك transcribe.cpp ويعمل محلياً 100% بدون إنترنت.'
+                            : 'One-time download with transcribe.cpp engine — runs 100% locally offline.'}
+                        </p>
+                        {dlProgress && (
+                          <div className="mt-2.5 max-w-sm">
+                            <div className="h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                              <div
+                                className="h-full bg-[#FF421C] transition-all duration-200"
+                                style={{ width: `${Math.max(2, dlProgress.percent)}%` }}
+                              />
+                            </div>
+                            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#6E635F] dark:text-[#A69C98]">
+                              <span>{formatDownloadStage(dlProgress.stage, isAr)}</span>
+                              <span dir="ltr" className="sawt-mono font-semibold text-[#FF421C]">
+                                {dlProgress.percent.toFixed(0)}%
+                                {dlProgress.totalMb && dlProgress.totalMb > 0
+                                  ? ` · ${(dlProgress.downloadedMb ?? 0).toFixed(0)}/${dlProgress.totalMb.toFixed(0)} MB`
+                                  : ''}
+                              </span>
+                            </div>
                           </div>
-                          <div className="mt-1 text-[11px] text-[#6E635F] dark:text-[#A69C98]">
-                            {dlProgress.percent.toFixed(0)}% · {dlProgress.stage}
-                          </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
+                      <GlassButton
+                        size="md"
+                        material="tinted"
+                        className="bg-[#FF421C] text-white"
+                        disabled={downloadingModelId !== null}
+                        icon={<HugeiconsIcon icon={Download01Icon} />}
+                        onClick={() => void handleDownloadModel(activeModelObj.id)}
+                      >
+                        {downloadingModelId === activeModelObj.id
+                          ? isAr
+                            ? 'جاري التحميل…'
+                            : 'Downloading…'
+                          : isAr
+                            ? 'تحميل الآن'
+                            : 'Download Now'}
+                      </GlassButton>
                     </div>
-                    <GlassButton
-                      size="md"
-                      material="tinted"
-                      className="bg-[#FF421C] text-white"
-                      disabled={dlProgress !== null}
-                      icon={<HugeiconsIcon icon={Download01Icon} />}
-                      onClick={() => void handleDownloadModel(activeModelObj.id)}
-                    >
-                      {isAr ? 'تحميل الآن' : 'Download Now'}
-                    </GlassButton>
+
+                    {downloadError && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+                        <span className="min-w-0 flex-1 break-words">{downloadError.message}</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleDownloadModel(downloadError.modelId)}
+                          className="shrink-0 cursor-pointer rounded-full bg-red-500/20 px-2.5 py-1 font-bold hover:bg-red-500/30"
+                        >
+                          {isAr ? 'إعادة المحاولة' : 'Retry'}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1126,108 +1226,171 @@ export default function App() {
                         : 'Runs 100% locally via transcribe.cpp v0.6.0 — zero audio ever leaves your machine.'}
                     </p>
                   </div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                    <HugeiconsIcon icon={Shield01Icon} size={14} />
-                    {isAr ? 'خصوصية محلية 100%' : '100% Private & Local'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  {snap.models.map((m) => (
-                    <div
-                      key={m.id}
-                      className={`flex flex-col justify-between rounded-2xl border p-5 ${
-                        m.loaded
-                          ? 'border-[#FF421C]/70 bg-[#FFFFFF] dark:bg-[#1B1210]'
-                          : 'border-black/8 bg-[#FFFFFF] dark:border-white/10 dark:bg-[#161210]'
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${
+                        snap.runtimeReady
+                          ? 'border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                          : 'border-[#FF421C]/35 bg-[#FF421C]/10 text-[#FF421C]'
                       }`}
                     >
-                      <div>
-                        <div className="flex items-start justify-between gap-2">
-                          <h2 className="text-sm font-extrabold">
-                            {isAr ? m.nameAr : m.nameEn}
-                          </h2>
-                          <span
-                            dir="ltr"
-                            className="sawt-mono shrink-0 rounded-full bg-[#FF421C]/14 px-2.5 py-0.5 text-xs font-bold text-[#FF421C]"
-                          >
-                            {m.sizeMb} MB
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-xs leading-relaxed text-[#6E635F] dark:text-[#A69C98]">
-                          {isAr ? m.descAr : m.descEn}
-                        </p>
+                      <HugeiconsIcon icon={CpuIcon} size={14} />
+                      {snap.runtimeReady
+                        ? isAr
+                          ? 'المحرك جاهز (v0.6.0)'
+                          : 'Engine Ready (v0.6.0)'
+                        : isAr
+                          ? 'سيُحمّل المحرك تلقائياً (18 MB)'
+                          : 'Engine auto-installs (18 MB)'}
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-3 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                      <HugeiconsIcon icon={Shield01Icon} size={14} />
+                      {isAr ? 'خصوصية محلية 100%' : '100% Private & Local'}
+                    </span>
+                  </div>
+                </div>
 
-                        {dlProgress?.modelId === m.id && (
-                          <div className="mt-3.5">
-                            <div className="h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                              <div
-                                className="h-full bg-[#FF421C] transition-all"
-                                style={{ width: `${dlProgress.percent}%` }}
-                              />
-                            </div>
-                            <div dir="ltr" className="sawt-mono mt-1 text-[11px] text-[#6E635F] dark:text-[#A69C98]">
-                              {dlProgress.percent.toFixed(0)}% · {dlProgress.stage}
-                            </div>
-                          </div>
-                        )}
+                {downloadError && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-300">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="font-bold">
+                        {isAr ? 'تعذر إكمال التحميل أو تشغيل المحرك' : 'Download or Engine Load Failed'}
                       </div>
-
-                      <div className="mt-4 flex items-center gap-2 pt-2">
-                        {m.loaded ? (
-                          <span className="inline-flex h-10 items-center rounded-full border border-[#FF421C]/40 bg-[#FF421C]/14 px-3.5 text-xs font-bold text-[#FF421C]">
-                            {isAr ? 'نشط وجاهز ✓' : 'Active ✓'}
-                          </span>
-                        ) : m.downloaded ? (
-                          <GlassButton
-                            size="md"
-                            material="tinted"
-                            className="bg-[#14100E] text-white dark:bg-white dark:text-[#0E0B0A]"
-                            onClick={() => void desktopApi.loadModel(m.id).then(setSnap)}
-                          >
-                            {isAr ? 'تفعيل' : 'Activate'}
-                          </GlassButton>
-                        ) : m.id === firstUndownloadedModelId ? (
-                          <GlassActionButton
-                            dir="ltr"
-                            size="md"
-                            material="tinted"
-                            className="bg-[#FF421C] text-white"
-                            disabled={dlProgress !== null}
-                            pendingLabel={isAr ? <span dir="rtl">جاري التحميل…</span> : 'Downloading…'}
-                            successLabel={isAr ? <span dir="rtl">تم التفعيل</span> : 'Ready'}
-                            resetAfter={1800}
-                            icon={<HugeiconsIcon icon={Download01Icon} />}
-                            onAction={() => handleDownloadModel(m.id)}
-                          >
-                            {isAr ? <span dir="rtl">تحميل النموذج</span> : 'Download'}
-                          </GlassActionButton>
-                        ) : (
-                          <GlassButton
-                            size="md"
-                            material="tinted"
-                            className="bg-[#FF421C] text-white"
-                            disabled={dlProgress !== null}
-                            icon={<HugeiconsIcon icon={Download01Icon} />}
-                            onClick={() => void handleDownloadModel(m.id)}
-                          >
-                            {isAr ? 'تحميل النموذج' : 'Download'}
-                          </GlassButton>
-                        )}
-
-                        {m.downloaded && (
-                          <GlassButton
-                            size="md"
-                            material="tinted"
-                            className="bg-black/7 text-[#14100E] dark:bg-white/10 dark:text-white"
-                            onClick={() => void desktopApi.deleteModel(m.id).then(setSnap)}
-                          >
-                            {isAr ? 'حذف' : 'Delete'}
-                          </GlassButton>
-                        )}
-                      </div>
+                      <p className="break-words opacity-90">{downloadError.message}</p>
                     </div>
-                  ))}
+                    <div className="flex shrink-0 items-center gap-2">
+                      <GlassButton
+                        size="sm"
+                        material="tinted"
+                        className="bg-[#FF421C] text-white"
+                        disabled={downloadingModelId !== null}
+                        onClick={() => void handleDownloadModel(downloadError.modelId)}
+                      >
+                        {isAr ? 'إعادة المحاولة' : 'Retry'}
+                      </GlassButton>
+                      <button
+                        type="button"
+                        onClick={() => setDownloadError(null)}
+                        className="cursor-pointer rounded-full px-2 py-1 text-[11px] font-semibold opacity-75 hover:opacity-100"
+                      >
+                        {isAr ? 'إخفاء' : 'Dismiss'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {snap.models.map((m) => {
+                    const isThisDownloading = downloadingModelId === m.id
+                    const isThisActivating = activatingModelId === m.id
+                    const progressForThis = dlProgress?.modelId === m.id ? dlProgress : null
+                    return (
+                      <div
+                        key={m.id}
+                        className={`flex flex-col justify-between rounded-2xl border p-5 ${
+                          m.loaded
+                            ? 'border-[#FF421C]/70 bg-[#FFFFFF] dark:bg-[#1B1210]'
+                            : 'border-black/8 bg-[#FFFFFF] dark:border-white/10 dark:bg-[#161210]'
+                        }`}
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <h2 className="text-sm font-extrabold">
+                              {isAr ? m.nameAr : m.nameEn}
+                            </h2>
+                            <span
+                              dir="ltr"
+                              className="sawt-mono shrink-0 rounded-full bg-[#FF421C]/14 px-2.5 py-0.5 text-xs font-bold text-[#FF421C]"
+                            >
+                              {m.sizeMb} MB
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-xs leading-relaxed text-[#6E635F] dark:text-[#A69C98]">
+                            {isAr ? m.descAr : m.descEn}
+                          </p>
+
+                          {progressForThis && (
+                            <div className="mt-3.5">
+                              <div className="h-2 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                                <div
+                                  className="h-full bg-[#FF421C] transition-all duration-200"
+                                  style={{ width: `${Math.max(2, progressForThis.percent)}%` }}
+                                />
+                              </div>
+                              <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#6E635F] dark:text-[#A69C98]">
+                                <span className="truncate">
+                                  {formatDownloadStage(progressForThis.stage, isAr)}
+                                </span>
+                                <span dir="ltr" className="sawt-mono shrink-0 font-semibold text-[#FF421C]">
+                                  {progressForThis.percent.toFixed(0)}%
+                                  {progressForThis.totalMb && progressForThis.totalMb > 0
+                                    ? ` · ${(progressForThis.downloadedMb ?? 0).toFixed(0)}/${progressForThis.totalMb.toFixed(0)} MB`
+                                    : ''}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="mt-4 flex items-center gap-2 pt-2">
+                          {m.loaded ? (
+                            <span className="inline-flex h-10 items-center rounded-full border border-[#FF421C]/40 bg-[#FF421C]/14 px-3.5 text-xs font-bold text-[#FF421C]">
+                              {isAr ? 'نشط وجاهز ✓' : 'Active ✓'}
+                            </span>
+                          ) : m.downloaded && snap.runtimeReady ? (
+                            <GlassButton
+                              size="md"
+                              material="tinted"
+                              className="bg-[#14100E] text-white dark:bg-white dark:text-[#0E0B0A]"
+                              disabled={isThisActivating || downloadingModelId !== null}
+                              onClick={() => void handleLoadModel(m.id)}
+                            >
+                              {isThisActivating
+                                ? isAr
+                                  ? 'جاري التفعيل…'
+                                  : 'Activating…'
+                                : isAr
+                                  ? 'تفعيل'
+                                  : 'Activate'}
+                            </GlassButton>
+                          ) : (
+                            <GlassButton
+                              size="md"
+                              material="tinted"
+                              className="bg-[#FF421C] text-white"
+                              disabled={downloadingModelId !== null}
+                              icon={<HugeiconsIcon icon={Download01Icon} />}
+                              onClick={() => void handleDownloadModel(m.id)}
+                            >
+                              {isThisDownloading
+                                ? isAr
+                                  ? 'جاري التحميل…'
+                                  : 'Downloading…'
+                                : m.downloaded && !snap.runtimeReady
+                                  ? isAr
+                                    ? 'تثبيت المحرك وتفعيل'
+                                    : 'Install Engine & Activate'
+                                  : isAr
+                                    ? 'تحميل النموذج'
+                                    : 'Download'}
+                            </GlassButton>
+                          )}
+
+                          {m.downloaded && (
+                            <GlassButton
+                              size="md"
+                              material="tinted"
+                              className="bg-black/7 text-[#14100E] dark:bg-white/10 dark:text-white"
+                              disabled={downloadingModelId !== null || activatingModelId !== null}
+                              onClick={() => void desktopApi.deleteModel(m.id).then(setSnap)}
+                            >
+                              {isAr ? 'حذف' : 'Delete'}
+                            </GlassButton>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
             )}

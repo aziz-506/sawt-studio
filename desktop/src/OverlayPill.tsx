@@ -25,7 +25,7 @@ import { playChime } from '@/soundChimes'
 import { DEFAULT_CONFIG, desktopApi, isTauriEnv, pillFromConfig } from '@/tauriBridge'
 import type { PillPayload, PillStatus, ThemeMode } from '@/types'
 
-const DOT_COUNT = 11
+const DOT_COUNT = 9
 
 function parseQueryOverrides(): {
   state?: PillStatus
@@ -251,7 +251,7 @@ export default function OverlayPill() {
     ) {
       hideTimerRef.current = window.setTimeout(() => {
         void desktopApi.hideOverlay()
-      }, 3800)
+      }, 4500)
     }
     return () => window.clearTimeout(hideTimerRef.current)
   }, [pill.status, pill.text, hovering, menuOpen, queryOverrides.state])
@@ -560,253 +560,227 @@ export default function OverlayPill() {
                 <HugeiconsIcon icon={Settings01Icon} size={15} className="shrink-0 opacity-80" />
                 <span>{isAr ? 'تخصيص المظهر' : 'Appearance Settings'}</span>
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  closeMenu()
-                  void desktopApi.openMainTab('home')
-                }}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-start text-xs font-semibold transition-colors hover:bg-black/10 dark:hover:bg-white/12"
-              >
-                <HugeiconsIcon icon={Home01Icon} size={15} className="shrink-0 opacity-80" />
-                <span>{isAr ? 'فتح صَوت فلو' : 'Open Sawt Flow'}</span>
-              </button>
-            </GlassCard>
-          )}
-
-          {/* Pill Shell Wrapper: sibling clipped luminous substrate (Tauri only) + single WebGL2 [data-glass-host] */}
-          <div className="relative flex items-center justify-center">
-            {inTauri && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-[1px] z-0 rounded-full transition-all duration-200"
-                style={glass.substrateStyle}
-              />
-            )}
-
-            <div
-              ref={pillHostRef}
-              data-glass-host=""
-              data-testid={
-                pill.status === 'idle'
-                  ? 'overlay-micro-bar'
-                  : pill.status === 'recording'
-                    ? 'overlay-recording-pill'
-                    : undefined
-              }
-              onPointerEnter={handleHoverEnter}
-              onPointerLeave={handleHoverLeave}
-              onMouseEnter={handleHoverEnter}
-              onMouseLeave={handleHoverLeave}
-              onContextMenu={handleOpenContextMenu}
-              onPointerDown={handlePillPointerDown}
-              onPointerMove={handlePillPointerMove}
-              onPointerUp={handlePillPointerUp}
-              style={shellStyle}
-              className="sawt-overlay-glass-shell relative z-10 flex cursor-grab items-center justify-center overflow-visible rounded-full transition-[width,height] duration-200 ease-out active:cursor-grabbing"
-            >
-              <GlassLayer
-                surface={glass.surface}
-                material="clear"
-                live
-                swell={false}
-                pull={false}
-                blur={glass.blur}
-                tint={glass.tint}
-                optics={glass.optics}
-              />
-
-              {/* 1. RESTING MICRO-BAR (52x12px resting -> 118x32px hover) */}
-              {pill.status === 'idle' && (
-                <div className="relative z-10 flex h-full w-full items-center justify-center gap-1.5 px-2">
-                  {showExpandedIdle ? (
-                    <>
-                      <SawtMascot
-                        mood="idle"
-                        size={metrics.mascotHover}
-                        rounded={5}
-                        drawVermilionBg={glass.mascotDrawBg}
-                        waveColor={glass.mascotWaveColor}
-                        eyeColor={glass.mascotEyeColor}
-                      />
-                      <span
-                        dir="ltr"
-                        className="sawt-mono truncate text-[10px] font-semibold tracking-tight"
-                        style={{ color: glass.textColor }}
-                      >
-                        {pill.hotkey}
-                      </span>
-                    </>
-                  ) : (
-                    <span
-                      className="sawt-dot-pulse inline-block h-[5px] w-[5px] rounded-full bg-[#FF421C]"
-                      aria-label={isAr ? 'شريط صوت فلو جاهز' : 'Sawt Flow ready'}
-                    />
-                  )}
-                </div>
-              )}
-
-              {/* 2. COMPACT ACTIVE RECORDING PILL (208x44px normal) */}
-              {pill.status === 'recording' && (
-                <div
-                  dir="ltr"
-                  className="relative z-10 flex h-full w-full items-center justify-between gap-2 px-2"
-                >
                   <button
                     type="button"
-                    data-testid="overlay-cancel-btn"
-                    aria-label={isAr ? 'إلغاء التسجيل' : 'Cancel dictation'}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      playChime('cancel', pill.soundEnabled)
-                      void desktopApi.cancelDictation()
+                    role="menuitem"
+                    onClick={() => {
+                      closeMenu()
+                      void desktopApi.openMainTab('home')
                     }}
-                    style={{
-                      width: `${metrics.btnSize}px`,
-                      height: `${metrics.btnSize}px`,
-                      color: glass.textColor,
-                    }}
-                    className="flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-current/12 transition-transform hover:bg-current/22 active:scale-92"
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-start text-xs font-semibold transition-colors hover:bg-black/10 dark:hover:bg-white/12"
                   >
-                    <HugeiconsIcon icon={Cancel01Icon} size={13} />
+                    <HugeiconsIcon icon={Home01Icon} size={15} className="shrink-0 opacity-80" />
+                    <span>{isAr ? 'فتح Sawt Flow' : 'Open Sawt Flow'}</span>
                   </button>
+                </GlassCard>
+              )}
 
-                  <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-                    <SawtMascot
-                      mood="listening"
-                      audioLevel={Math.max(0.28, pill.level)}
-                      size={metrics.mascotRec}
-                      rounded={7}
-                      drawVermilionBg={glass.mascotDrawBg}
-                      waveColor={glass.mascotWaveColor}
-                      eyeColor={glass.mascotEyeColor}
-                      className="shrink-0"
-                    />
-                    <div className="flex h-6 items-center gap-[3px]" aria-hidden="true">
-                      {bars.map((v, idx) => (
+              {/* Pill Shell Wrapper: sibling clipped luminous substrate (Tauri only) + single WebGL2 [data-glass-host] */}
+              <div className="relative flex items-center justify-center">
+                {inTauri && (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-[1px] z-0 rounded-full transition-all duration-200"
+                    style={glass.substrateStyle}
+                  />
+                )}
+
+                <div
+                  ref={pillHostRef}
+                  data-glass-host=""
+                  data-testid={
+                    pill.status === 'idle'
+                      ? 'overlay-micro-bar'
+                      : pill.status === 'recording'
+                        ? 'overlay-recording-pill'
+                        : undefined
+                  }
+                  onPointerEnter={handleHoverEnter}
+                  onPointerLeave={handleHoverLeave}
+                  onMouseEnter={handleHoverEnter}
+                  onMouseLeave={handleHoverLeave}
+                  onContextMenu={handleOpenContextMenu}
+                  onPointerDown={handlePillPointerDown}
+                  onPointerMove={handlePillPointerMove}
+                  onPointerUp={handlePillPointerUp}
+                  style={shellStyle}
+                  className="sawt-overlay-glass-shell relative z-10 flex cursor-grab items-center justify-center overflow-visible rounded-full transition-[width,height] duration-200 ease-out active:cursor-grabbing"
+                >
+                  <GlassLayer
+                    surface={glass.surface}
+                    material="clear"
+                    live
+                    swell={false}
+                    pull={false}
+                    blur={glass.blur}
+                    tint={glass.tint}
+                    optics={glass.optics}
+                  />
+
+                  {/* 1. RESTING MICRO-BAR (52x12px resting -> 118x32px hover) */}
+                  {pill.status === 'idle' && (
+                    <div className="relative z-10 flex h-full w-full items-center justify-center gap-1.5 px-2">
+                      {showExpandedIdle ? (
+                        <>
+                          <SawtMascot
+                            mood="idle"
+                            size={metrics.mascotHover}
+                            rounded={5}
+                            drawVermilionBg={glass.mascotDrawBg}
+                            waveColor={glass.mascotWaveColor}
+                            eyeColor={glass.mascotEyeColor}
+                          />
+                          <span
+                            dir="ltr"
+                            className="sawt-mono truncate text-[10px] font-semibold tracking-tight"
+                            style={{ color: glass.textColor }}
+                          >
+                            {pill.hotkey}
+                          </span>
+                        </>
+                      ) : (
+                        <span
+                          className="sawt-dot-pulse inline-block h-[5px] w-[5px] rounded-full bg-[#FF421C]"
+                          aria-label={isAr ? 'شريط Sawt Flow جاهز' : 'Sawt Flow ready'}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {/* 2. EXACT WISPR FLOW RECORDING PILL: ( × )  [ pure 9-bar monochrome wave ]  ( ✓ ) */}
+                  {pill.status === 'recording' && (
+                    <div
+                      dir="ltr"
+                      className="relative z-10 flex h-full w-full items-center justify-between gap-2 px-1.5"
+                    >
+                      <button
+                        type="button"
+                        data-testid="overlay-cancel-btn"
+                        aria-label={isAr ? 'إلغاء التسجيل' : 'Cancel dictation'}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          playChime('cancel', pill.soundEnabled)
+                          void desktopApi.cancelDictation()
+                        }}
+                        style={{
+                          width: `${metrics.btnSize}px`,
+                          height: `${metrics.btnSize}px`,
+                          color: glass.textColor,
+                        }}
+                        className="flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-current/12 transition-transform hover:bg-current/22 active:scale-92"
+                      >
+                        <HugeiconsIcon icon={Cancel01Icon} size={13} strokeWidth={2.2} />
+                      </button>
+
+                      <div className="flex h-6 flex-1 items-center justify-center gap-[3.5px]" aria-hidden="true">
+                        {bars.slice(0, 9).map((v, idx) => (
+                          <span
+                            key={idx}
+                            className="w-[2.6px] rounded-full transition-[height] duration-75"
+                            style={{
+                              height: `${Math.round(4 + v * 16)}px`,
+                              backgroundColor: glass.dotBaseColor,
+                            }}
+                          />
+                        ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="overlay-confirm-btn"
+                        aria-label={isAr ? 'إنهاء وإدراج النص' : 'Confirm and insert'}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          playChime('confirm', pill.soundEnabled)
+                          void desktopApi.stopManualDictation()
+                        }}
+                        style={{
+                          width: `${metrics.btnSize}px`,
+                          height: `${metrics.btnSize}px`,
+                        }}
+                        className="flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#FF421C] text-white shadow-sm transition-transform hover:brightness-110 active:scale-92"
+                      >
+                        <HugeiconsIcon icon={Tick01Icon} size={14} strokeWidth={2.4} />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* 3. TRANSCRIBING PURE MONOCHROME SHIMMER PILL */}
+                  {pill.status === 'transcribing' && (
+                    <div
+                      dir="ltr"
+                      className="relative z-10 flex h-full w-full items-center justify-center gap-1.5 px-3"
+                      aria-label={isAr ? 'جاري التفريغ' : 'Transcribing'}
+                    >
+                      {[0, 1, 2, 3, 4].map((idx) => (
                         <span
                           key={idx}
-                          className="w-[2.5px] rounded-full transition-[height] duration-75"
+                          className="sawt-dot-shimmer h-[5px] w-[5px] rounded-full"
                           style={{
-                            height: `${Math.round(4 + v * 16)}px`,
-                            backgroundColor: v > 0.58 ? '#FF421C' : glass.dotBaseColor,
+                            backgroundColor: glass.dotBaseColor,
+                            animationDelay: `${idx * 120}ms`,
                           }}
                         />
                       ))}
                     </div>
-                  </div>
+                  )}
 
-                  <button
-                    type="button"
-                    data-testid="overlay-confirm-btn"
-                    aria-label={isAr ? 'إنهاء وإدراج النص' : 'Confirm and insert'}
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      playChime('confirm', pill.soundEnabled)
-                      void desktopApi.stopManualDictation()
-                    }}
-                    style={{
-                      width: `${metrics.btnSize}px`,
-                      height: `${metrics.btnSize}px`,
-                    }}
-                    className="flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#FF421C] text-white shadow-sm transition-transform hover:brightness-110 active:scale-92"
-                  >
-                    <HugeiconsIcon icon={Tick01Icon} size={14} />
-                  </button>
-                </div>
-              )}
+                  {/* 4. DONE / IN-PLACE FROSTED UNDO PILL */}
+                  {pill.status === 'done' && (
+                    <div className="relative z-10 flex h-full w-full items-center justify-between gap-2 px-2.5">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/22 text-emerald-400">
+                          <HugeiconsIcon icon={Tick01Icon} size={11} strokeWidth={2.5} />
+                        </span>
+                        <span className="truncate text-[11px] font-bold" style={{ color: glass.textColor }}>
+                          {isAr ? 'تم الإدراج' : 'Inserted'}
+                        </span>
+                      </div>
 
-              {/* 3. TRANSCRIBING SHIMMER PILL */}
-              {pill.status === 'transcribing' && (
-                <div
-                  dir="ltr"
-                  className="relative z-10 flex h-full w-full items-center justify-center gap-2.5 px-3"
-                >
-                  <SawtMascot
-                    mood="thinking"
-                    size={metrics.mascotRec}
-                    rounded={7}
-                    drawVermilionBg={glass.mascotDrawBg}
-                    waveColor={glass.mascotWaveColor}
-                    eyeColor={glass.mascotEyeColor}
-                    className="shrink-0"
-                  />
-                  <div className="flex items-center gap-1" aria-label={isAr ? 'جاري التفريغ' : 'Transcribing'}>
-                    {[0, 1, 2, 3, 4].map((idx) => (
-                      <span
-                        key={idx}
-                        className="sawt-dot-shimmer h-[5px] w-[5px] rounded-full"
-                        style={{
-                          backgroundColor: idx % 2 === 0 ? '#FF421C' : glass.dotBaseColor,
-                          animationDelay: `${idx * 120}ms`,
-                        }}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* 4. DONE COMPACT CHIP */}
-              {pill.status === 'done' && (
-                <div className="relative z-10 flex h-full w-full items-center justify-between gap-2 px-2.5">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <SawtMascot
-                      mood="happy"
-                      size={Math.max(20, metrics.mascotRec - 2)}
-                      rounded={7}
-                      drawVermilionBg={glass.mascotDrawBg}
-                      waveColor={glass.mascotWaveColor}
-                      eyeColor={glass.mascotEyeColor}
-                      className="shrink-0"
-                    />
-                    <span className="truncate text-[11px] font-bold" style={{ color: glass.textColor }}>
-                      {isAr ? 'تم الإدراج' : 'Inserted'}
-                    </span>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      aria-label={isAr ? 'تراجع' : 'Undo'}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void desktopApi.undoLastPaste()
-                      }}
-                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-current/10 transition-colors hover:bg-current/20"
-                    >
-                      <HugeiconsIcon icon={Undo02Icon} size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={isAr ? 'نسخ' : 'Copy'}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void desktopApi.copyText(pill.text)
-                      }}
-                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-current/10 transition-colors hover:bg-current/20"
-                    >
-                      <HugeiconsIcon icon={Copy01Icon} size={12} />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={isAr ? 'إغلاق' : 'Close'}
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        void desktopApi.hideOverlay()
-                      }}
-                      className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-current/10 transition-colors hover:bg-current/20"
-                    >
-                      <HugeiconsIcon icon={Cancel01Icon} size={12} />
-                    </button>
-                  </div>
-                </div>
-              )}
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={isAr ? 'تراجع' : 'Undo'}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            playChime('cancel', pill.soundEnabled)
+                            void desktopApi.undoLastPaste()
+                          }}
+                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-current/12 px-2 text-[10px] font-bold transition-colors hover:bg-current/22"
+                        >
+                          <HugeiconsIcon icon={Undo02Icon} size={11} strokeWidth={2.2} />
+                          <span>{isAr ? 'تراجع' : 'Undo'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={isAr ? 'نسخ' : 'Copy'}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void desktopApi.copyText(pill.text)
+                          }}
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-current/10 transition-colors hover:bg-current/20"
+                        >
+                          <HugeiconsIcon icon={Copy01Icon} size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={isAr ? 'إغلاق' : 'Close'}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            void desktopApi.hideOverlay()
+                          }}
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-current/10 transition-colors hover:bg-current/20"
+                        >
+                          <HugeiconsIcon icon={Cancel01Icon} size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
               {/* 5. ERROR CHIP */}
               {pill.status === 'error' && (

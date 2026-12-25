@@ -4,13 +4,17 @@ use futures_util::StreamExt;
 use libloading::{Library, Symbol};
 use serde::{Deserialize, Serialize};
 use std::ffi::{CStr, CString};
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
 use std::os::raw::{c_char, c_float, c_int, c_void};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const TRANSCRIBE_NATIVE_VERSION: &str = "0.6.0";
+const MIN_VALID_MODEL_BYTES: u64 = 50_000_000;
+const DOWNLOAD_MAX_ATTEMPTS: usize = 4;
+const DOWNLOAD_CONNECT_TIMEOUT_SECS: u64 = 25;
+const DOWNLOAD_CHUNK_TIMEOUT_SECS: u64 = 45;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +40,14 @@ pub struct TranscribeOutput {
     pub words: Vec<WordStamp>,
     pub elapsed_sec: f64,
     pub model_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadUpdate {
+    pub stage: String,
+    pub percent: f64,
+    pub downloaded_mb: f64,
+    pub total_mb: f64,
 }
 
 pub fn catalog_specs() -> Vec<ModelItem> {
@@ -118,6 +130,22 @@ pub fn model_file_path(model_id: &str) -> Option<PathBuf> {
         .map(|m| models_dir().join(m.filename))
 }
 
+pub fn has_gguf_magic(path: &Path) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).is_ok() && &magic == b"GGUF"
+}
+
+pub fn is_valid_gguf_file(path: &Path) -> bool {
+    path.is_file()
+        && fs::metadata(path)
+            .map(|m| m.len() >= MIN_VALID_MODEL_BYTES)
+            .unwrap_or(false)
+        && has_gguf_magic(path)
+}
+
 // =========================================================================
 // Exact C ABI structs for transcribe.cpp v0.6.0 (verified against transcribe.h)
 // sizeof(MODEL_LOAD)=32, sizeof(SESSION)=24, sizeof(RUN)=112, sizeof(WORD)=48
@@ -180,7 +208,10 @@ struct TranscribeWord {
     text: *const c_char,
 }
 
+const TRANSCRIBE_BACKEND_CPU: i32 = 1;
+
 type FnInitBackends = unsafe extern "C" fn(*const c_char) -> c_int;
+type FnInitBackendsDefault = unsafe extern "C" fn() -> c_int;
 type FnAbiSize = unsafe extern "C" fn(c_int) -> usize;
 type FnModelLoadInit = unsafe extern "C" fn(*mut TranscribeModelLoadParams);
 type FnSessionInit = unsafe extern "C" fn(*mut TranscribeSessionParams);
@@ -193,15 +224,33 @@ type FnOpen = unsafe extern "C" fn(
     *mut *mut c_void,
 ) -> c_int;
 type FnClose = unsafe extern "C" fn(*mut c_void);
-type FnRun = unsafe extern "C" fn(*mut c_void, *const c_float, usize, *const TranscribeRunParams) -> c_int;
+type FnRun =
+    unsafe extern "C" fn(*mut c_void, *const c_float, usize, *const TranscribeRunParams) -> c_int;
 type FnFullText = unsafe extern "C" fn(*const c_void) -> *const c_char;
 type FnNWords = unsafe extern "C" fn(*const c_void) -> c_int;
 type FnGetWord = unsafe extern "C" fn(*const c_void, c_int, *mut TranscribeWord) -> c_int;
 type FnStatusStr = unsafe extern "C" fn(c_int) -> *const c_char;
 
 struct LoadedRuntime {
+    // Field order matters: `lib` (transcribe.dll) drops BEFORE `_deps` (ggml.dll, ggml-base.dll).
     lib: Library,
+    _deps: Vec<Library>,
     _artifact_dir: PathBuf,
+    #[cfg(target_os = "windows")]
+    _dll_dir_cookie: *mut c_void,
+}
+
+#[cfg(target_os = "windows")]
+impl Drop for LoadedRuntime {
+    fn drop(&mut self) {
+        if !self._dll_dir_cookie.is_null() {
+            unsafe {
+                let _ = windows_sys::Win32::System::LibraryLoader::RemoveDllDirectory(
+                    self._dll_dir_cookie,
+                );
+            }
+        }
+    }
 }
 
 pub struct NativeEngine {
@@ -218,6 +267,86 @@ impl Drop for NativeEngine {
     fn drop(&mut self) {
         self.unload_session();
     }
+}
+
+#[cfg(target_os = "windows")]
+unsafe fn load_native_runtime_platform(
+    lib_path: &Path,
+    artifact_dir: &Path,
+) -> anyhow::Result<LoadedRuntime> {
+    use libloading::os::windows::Library as WinLibrary;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::{
+        AddDllDirectory, SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+        LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+    };
+
+    const LOAD_FLAGS: u32 = LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS;
+
+    // Register the extracted runtime folder in Windows' DLL search path so both
+    // transcribe.dll's static imports (ggml.dll, ggml-base.dll) AND ggml's dynamic
+    // backend plugins (ggml-cpu-*.dll, ggml-vulkan.dll) resolve cleanly on every PC.
+    let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+    let wide_dir: Vec<u16> = artifact_dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let cookie = AddDllDirectory(wide_dir.as_ptr());
+
+    let mut deps: Vec<Library> = Vec::new();
+    for dep_name in ["ggml-base.dll", "ggml.dll"] {
+        let dep_path = artifact_dir.join(dep_name);
+        if dep_path.is_file() {
+            let dep_lib = WinLibrary::load_with_flags(&dep_path, LOAD_FLAGS)
+                .map(Library::from)
+                .map_err(|e| format_windows_dll_error(&dep_path, &e))?;
+            deps.push(dep_lib);
+        }
+    }
+
+    let lib = WinLibrary::load_with_flags(lib_path, LOAD_FLAGS)
+        .map(Library::from)
+        .map_err(|e| format_windows_dll_error(lib_path, &e))?;
+
+    Ok(LoadedRuntime {
+        lib,
+        _deps: deps,
+        _artifact_dir: artifact_dir.to_path_buf(),
+        _dll_dir_cookie: cookie,
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn format_windows_dll_error(path: &Path, err: &libloading::Error) -> anyhow::Error {
+    let raw = err.to_string();
+    let lower = raw.to_lowercase();
+    if lower.contains("126") || lower.contains("module could not be found") {
+        anyhow::anyhow!(
+            "Failed to load native engine ({}): missing Windows C++ runtime dependency. \
+             Please install Microsoft Visual C++ 2015–2022 Redistributable (x64) from \
+             https://aka.ms/vs/17/release/vc_redist.x64.exe and try again. ({raw})",
+            path.file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string())
+        )
+    } else {
+        anyhow::anyhow!("Failed to load native runtime {}: {raw}", path.display())
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+unsafe fn load_native_runtime_platform(
+    lib_path: &Path,
+    artifact_dir: &Path,
+) -> anyhow::Result<LoadedRuntime> {
+    let lib = Library::new(lib_path)
+        .map_err(|e| anyhow::anyhow!("Failed to load native runtime {}: {e}", lib_path.display()))?;
+    Ok(LoadedRuntime {
+        lib,
+        _deps: Vec::new(),
+        _artifact_dir: artifact_dir.to_path_buf(),
+    })
 }
 
 impl NativeEngine {
@@ -242,7 +371,7 @@ impl NativeEngine {
             .into_iter()
             .map(|mut item| {
                 let path = models_dir().join(&item.filename);
-                item.downloaded = path.is_file() && fs::metadata(&path).map(|m| m.len() > 50_000_000).unwrap_or(false);
+                item.downloaded = is_valid_gguf_file(&path);
                 item.loaded = self.loaded_model_id.as_deref() == Some(item.id.as_str());
                 item
             })
@@ -254,15 +383,16 @@ impl NativeEngine {
             return Ok(());
         }
         let (lib_path, artifact_dir) = find_existing_native_lib().ok_or_else(|| {
-            anyhow::anyhow!("Native transcribe.cpp runtime not installed yet. Click Download Model to fetch it automatically.")
+            anyhow::anyhow!(
+                "Native transcribe.cpp runtime not installed yet. Click Download Model to fetch it automatically."
+            )
         })?;
 
         unsafe {
-            let lib = Library::new(&lib_path)
-                .map_err(|e| anyhow::anyhow!("Failed to load native runtime {}: {e}", lib_path.display()))?;
+            let loaded = load_native_runtime_platform(&lib_path, &artifact_dir)?;
 
             // Verify C ABI sizes match our #[repr(C)] definitions before invoking
-            let abi_size: Symbol<FnAbiSize> = lib.get(b"transcribe_abi_struct_size\0")?;
+            let abi_size: Symbol<FnAbiSize> = loaded.lib.get(b"transcribe_abi_struct_size\0")?;
             let sz_mp = abi_size(0);
             let sz_sp = abi_size(1);
             let sz_rp = abi_size(2);
@@ -277,14 +407,35 @@ impl NativeEngine {
                 ));
             }
 
-            let init_backends: Symbol<FnInitBackends> = lib.get(b"transcribe_init_backends\0")?;
-            let c_dir = CString::new(artifact_dir.to_string_lossy().as_ref())?;
-            let st = init_backends(c_dir.as_ptr());
+            // Prefer transcribe_init_backends_default() (resolves DLL folder natively via Win32 wide path)
+            let st = if let Ok(init_default) = loaded
+                .lib
+                .get::<FnInitBackendsDefault>(b"transcribe_init_backends_default\0")
+            {
+                let s = init_default();
+                if s == 0 {
+                    0
+                } else {
+                    let init_backends: Symbol<FnInitBackends> =
+                        loaded.lib.get(b"transcribe_init_backends\0")?;
+                    let c_dir = CString::new(artifact_dir.to_string_lossy().as_ref())?;
+                    init_backends(c_dir.as_ptr())
+                }
+            } else {
+                let init_backends: Symbol<FnInitBackends> =
+                    loaded.lib.get(b"transcribe_init_backends\0")?;
+                let c_dir = CString::new(artifact_dir.to_string_lossy().as_ref())?;
+                init_backends(c_dir.as_ptr())
+            };
+
             if st != 0 {
-                return Err(anyhow::anyhow!("transcribe_init_backends failed (status={st})"));
+                return Err(anyhow::anyhow!(
+                    "transcribe_init_backends failed (status={st}) in {}",
+                    artifact_dir.display()
+                ));
             }
 
-            self.runtime = Some(LoadedRuntime { lib, _artifact_dir: artifact_dir });
+            self.runtime = Some(loaded);
         }
         Ok(())
     }
@@ -296,9 +447,9 @@ impl NativeEngine {
         self.ensure_runtime_loaded()?;
         let model_path = model_file_path(model_id)
             .ok_or_else(|| anyhow::anyhow!("Unknown model id: {model_id}"))?;
-        if !model_path.is_file() {
+        if !is_valid_gguf_file(&model_path) {
             return Err(anyhow::anyhow!(
-                "Model file not downloaded yet: {}",
+                "Model file is missing or incomplete: {}",
                 model_path.display()
             ));
         }
@@ -306,18 +457,39 @@ impl NativeEngine {
         self.unload_session();
         let rt = self.runtime.as_ref().unwrap();
         unsafe {
-            let mp_init: Symbol<FnModelLoadInit> = rt.lib.get(b"transcribe_model_load_params_init\0")?;
+            let mp_init: Symbol<FnModelLoadInit> =
+                rt.lib.get(b"transcribe_model_load_params_init\0")?;
             let sp_init: Symbol<FnSessionInit> = rt.lib.get(b"transcribe_session_params_init\0")?;
             let open: Symbol<FnOpen> = rt.lib.get(b"transcribe_open\0")?;
 
-            let mut mp = std::mem::zeroed::<TranscribeModelLoadParams>();
             let mut sp = std::mem::zeroed::<TranscribeSessionParams>();
-            mp_init(&mut mp);
             sp_init(&mut sp);
 
             let c_path = CString::new(model_path.to_string_lossy().as_ref())?;
+
+            // Attempt 1: AUTO backend (GPU Vulkan/Metal when healthy, CPU otherwise)
+            let mut mp = std::mem::zeroed::<TranscribeModelLoadParams>();
+            mp_init(&mut mp);
             let mut session: *mut c_void = std::ptr::null_mut();
-            let st = open(c_path.as_ptr(), &mp, &sp, &mut session);
+            let mut st = open(c_path.as_ptr(), &mp, &sp, &mut session);
+
+            // Attempt 2: Explicit CPU fallback (protects Windows PCs with broken Vulkan drivers)
+            if st != 0 || session.is_null() {
+                mp_init(&mut mp);
+                mp.backend = TRANSCRIBE_BACKEND_CPU;
+                session = std::ptr::null_mut();
+                st = open(c_path.as_ptr(), &mp, &sp, &mut session);
+            }
+
+            // Attempt 3: CPU + no_mmap fallback (protects Windows OneDrive/encrypted volumes)
+            if st != 0 || session.is_null() {
+                mp_init(&mut mp);
+                mp.backend = TRANSCRIBE_BACKEND_CPU;
+                mp.no_mmap = true;
+                session = std::ptr::null_mut();
+                st = open(c_path.as_ptr(), &mp, &sp, &mut session);
+            }
+
             if st != 0 || session.is_null() {
                 let err_msg = self.status_text(st);
                 return Err(anyhow::anyhow!("transcribe_open failed: {err_msg} ({st})"));
@@ -477,68 +649,178 @@ pub fn runtime_download_url() -> &'static str {
     }
 }
 
-pub fn find_existing_native_lib() -> Option<(PathBuf, PathBuf)> {
-    let fname = native_lib_filename();
-    let mut candidates: Vec<PathBuf> = Vec::new();
+fn runtime_expected_bytes() -> u64 {
+    #[cfg(target_os = "windows")]
+    {
+        18_044_508
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        2_823_711
+    }
+    #[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
+    {
+        1_913_238
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        18_271_700
+    }
+    #[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
+    {
+        22_614_272
+    }
+}
 
-    if let Ok(env_dir) = std::env::var("SAWT_RUNTIME_DIR") {
-        candidates.push(PathBuf::from(env_dir));
+pub fn is_complete_runtime_dir(dir: &Path) -> bool {
+    let main_lib = dir.join(native_lib_filename());
+    if !main_lib.is_file() || fs::metadata(&main_lib).map(|m| m.len() < 100_000).unwrap_or(true) {
+        return false;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("runtime"));
-            candidates.push(dir.to_path_buf());
-        }
-    }
-    let rt_root = runtime_dir();
-    candidates.push(rt_root.clone());
-    if let Ok(entries) = fs::read_dir(&rt_root) {
-        for entry in entries.flatten() {
-            if entry.path().is_dir() {
-                candidates.push(entry.path());
+    #[cfg(target_os = "windows")]
+    {
+        for dep in ["ggml.dll", "ggml-base.dll"] {
+            let p = dir.join(dep);
+            if !p.is_file() || fs::metadata(&p).map(|m| m.len() < 10_000).unwrap_or(true) {
+                return false;
             }
         }
     }
+    true
+}
 
-    for dir in candidates {
-        let lib = dir.join(fname);
-        if lib.is_file() {
-            return Some((lib, dir));
+fn find_native_lib_in_root(root: &Path) -> Option<(PathBuf, PathBuf)> {
+    if is_complete_runtime_dir(root) {
+        return Some((root.join(native_lib_filename()), root.to_path_buf()));
+    }
+    if let Ok(entries) = fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("_tmp")) {
+                if is_complete_runtime_dir(&p) {
+                    return Some((p.join(native_lib_filename()), p));
+                }
+                if let Ok(sub_entries) = fs::read_dir(&p) {
+                    for sub in sub_entries.flatten() {
+                        let sp = sub.path();
+                        if sp.is_dir() && is_complete_runtime_dir(&sp) {
+                            return Some((sp.join(native_lib_filename()), sp));
+                        }
+                    }
+                }
+            }
         }
     }
     None
 }
 
-pub async fn download_runtime_if_needed<F>(on_progress: F) -> anyhow::Result<PathBuf>
+pub fn find_existing_native_lib() -> Option<(PathBuf, PathBuf)> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+
+    if let Ok(env_dir) = std::env::var("SAWT_RUNTIME_DIR") {
+        roots.push(PathBuf::from(env_dir));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            roots.push(dir.join("runtime"));
+            roots.push(dir.to_path_buf());
+        }
+    }
+    roots.push(runtime_dir());
+
+    for root in roots {
+        if let Some(found) = find_native_lib_in_root(&root) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub async fn download_runtime_if_needed<F>(on_progress: &F) -> anyhow::Result<PathBuf>
 where
-    F: Fn(f64, String) + Send + Sync,
+    F: Fn(DownloadUpdate) + Send + Sync,
 {
     if let Some((_, dir)) = find_existing_native_lib() {
         return Ok(dir);
     }
     let url = runtime_download_url();
     let rt_root = runtime_dir();
-    let archive_path = rt_root.join("runtime.tar.gz");
+    let archive_path = rt_root.join("runtime.tar.gz.part");
+    let expected = runtime_expected_bytes();
+    let expected_mb = expected as f64 / 1_048_576.0;
 
-    download_file_streaming(url, &archive_path, |pct| {
-        on_progress(pct * 0.25, "runtime".into());
+    on_progress(DownloadUpdate {
+        stage: "runtime".into(),
+        percent: 1.0,
+        downloaded_mb: 0.0,
+        total_mb: expected_mb,
+    });
+
+    download_file_resilient(url, &archive_path, expected, |pct, dl_b, tot_b| {
+        on_progress(DownloadUpdate {
+            stage: "runtime".into(),
+            percent: (pct * 0.16).clamp(1.0, 16.0),
+            downloaded_mb: dl_b as f64 / 1_048_576.0,
+            total_mb: tot_b.max(expected) as f64 / 1_048_576.0,
+        });
     })
     .await?;
 
-    let tar_gz = File::open(&archive_path)?;
-    let dec = flate2::read::GzDecoder::new(tar_gz);
-    let mut archive = tar::Archive::new(dec);
-    archive.unpack(&rt_root)?;
-    let _ = fs::remove_file(&archive_path);
+    on_progress(DownloadUpdate {
+        stage: "extracting".into(),
+        percent: 17.0,
+        downloaded_mb: expected_mb,
+        total_mb: expected_mb,
+    });
 
-    let (_, dir) = find_existing_native_lib()
-        .ok_or_else(|| anyhow::anyhow!("Native runtime extracted, but {} was not found", native_lib_filename()))?;
-    Ok(dir)
+    // Unpack archive on blocking pool into a staging directory so failed partial runs never poison runtime_dir
+    let archive_clone = archive_path.clone();
+    let rt_root_clone = rt_root.clone();
+    let extracted_dir = tokio::task::spawn_blocking(move || -> anyhow::Result<PathBuf> {
+        let staging = rt_root_clone.join("_tmp_extract");
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging)?;
+
+        let tar_gz = File::open(&archive_clone)?;
+        let dec = flate2::read::GzDecoder::new(tar_gz);
+        let mut archive = tar::Archive::new(dec);
+        archive.unpack(&staging)?;
+
+        let (_, found_in_staging) = find_native_lib_in_root(&staging).ok_or_else(|| {
+            anyhow::anyhow!(
+                "Native runtime extracted, but {} (and companion ggml libraries) were not found",
+                native_lib_filename()
+            )
+        })?;
+
+        let final_dir = rt_root_clone.join("native");
+        if final_dir.exists() {
+            let _ = fs::remove_dir_all(&final_dir);
+        }
+        rename_with_retry(&found_in_staging, &final_dir)?;
+        let _ = fs::remove_dir_all(&staging);
+        let _ = fs::remove_file(&archive_clone);
+        Ok(final_dir)
+    })
+    .await
+    .map_err(|e| anyhow::anyhow!("Runtime extraction task panicked: {e}"))??;
+
+    on_progress(DownloadUpdate {
+        stage: "extracting".into(),
+        percent: 18.0,
+        downloaded_mb: expected_mb,
+        total_mb: expected_mb,
+    });
+
+    Ok(extracted_dir)
 }
 
-pub async fn download_model_and_runtime<F>(model_id: &str, on_progress: F) -> anyhow::Result<PathBuf>
+pub async fn download_model_and_runtime<F>(
+    model_id: &str,
+    on_progress: F,
+) -> anyhow::Result<PathBuf>
 where
-    F: Fn(f64, String) + Send + Sync,
+    F: Fn(DownloadUpdate) + Send + Sync,
 {
     let spec = catalog_specs()
         .into_iter()
@@ -547,57 +829,233 @@ where
 
     let need_runtime = find_existing_native_lib().is_none();
     if need_runtime {
-        download_runtime_if_needed(|p, stage| on_progress(p, stage)).await?;
+        download_runtime_if_needed(&on_progress).await?;
     }
 
     let dest = models_dir().join(&spec.filename);
-    if dest.is_file() && fs::metadata(&dest).map(|m| m.len() > 50_000_000).unwrap_or(false) {
-        on_progress(100.0, model_id.to_string());
+    if is_valid_gguf_file(&dest) {
+        on_progress(DownloadUpdate {
+            stage: "loading".into(),
+            percent: 96.0,
+            downloaded_mb: spec.size_mb as f64,
+            total_mb: spec.size_mb as f64,
+        });
         return Ok(dest);
     }
 
-    let part_path = models_dir().join(format!("{}.part", spec.filename));
-    let base_offset = if need_runtime { 25.0 } else { 0.0 };
-    let span = 100.0 - base_offset;
+    // Remove any stale/corrupt file at `dest` before downloading fresh
+    if dest.exists() {
+        let _ = fs::remove_file(&dest);
+    }
 
-    download_file_streaming(&spec.url, &part_path, |pct| {
-        on_progress(base_offset + (pct / 100.0) * span, model_id.to_string());
+    let part_path = models_dir().join(format!("{}.part", spec.filename));
+    let expected_bytes = (spec.size_mb as u64) * 1_048_576;
+    let base_offset: f64 = if need_runtime { 18.0 } else { 0.0 };
+    let span: f64 = 95.0 - base_offset;
+
+    on_progress(DownloadUpdate {
+        stage: "model".into(),
+        percent: base_offset.max(1.0),
+        downloaded_mb: fs::metadata(&part_path)
+            .map(|m| m.len() as f64 / 1_048_576.0)
+            .unwrap_or(0.0),
+        total_mb: spec.size_mb as f64,
+    });
+
+    download_file_resilient(&spec.url, &part_path, expected_bytes, |pct, dl_b, tot_b| {
+        let mapped = (base_offset + (pct / 100.0) * span).clamp(1.0, 95.0);
+        on_progress(DownloadUpdate {
+            stage: "model".into(),
+            percent: mapped,
+            downloaded_mb: dl_b as f64 / 1_048_576.0,
+            total_mb: tot_b.max(expected_bytes) as f64 / 1_048_576.0,
+        });
     })
     .await?;
 
-    fs::rename(&part_path, &dest)?;
-    on_progress(100.0, model_id.to_string());
+    if !is_valid_gguf_file(&part_path) {
+        let _ = fs::remove_file(&part_path);
+        return Err(anyhow::anyhow!(
+            "Downloaded model file failed GGUF integrity check (corrupted download or blocked network response). Please retry."
+        ));
+    }
+
+    rename_with_retry(&part_path, &dest)?;
+
+    on_progress(DownloadUpdate {
+        stage: "loading".into(),
+        percent: 96.0,
+        downloaded_mb: spec.size_mb as f64,
+        total_mb: spec.size_mb as f64,
+    });
     Ok(dest)
 }
 
-async fn download_file_streaming<F>(url: &str, dest: &Path, on_pct: F) -> anyhow::Result<()>
-where
-    F: Fn(f64),
-{
-    let client = reqwest::Client::builder()
-        .user_agent("SawtFlow/1.2.0")
-        .build()?;
-    let resp = client.get(url).send().await?.error_for_status()?;
-    let total = resp.content_length().unwrap_or(0);
-    let mut file = File::create(dest)?;
-    let mut stream = resp.bytes_stream();
-    let mut downloaded: u64 = 0;
-    let mut last_reported = -1.0_f64;
-
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-        file.write_all(&bytes)?;
-        downloaded += bytes.len() as u64;
-        if total > 0 {
-            let pct = ((downloaded as f64 / total as f64) * 100.0).min(100.0);
-            if pct - last_reported >= 0.8 || pct >= 100.0 {
-                last_reported = pct;
-                on_pct(pct);
+pub fn rename_with_retry(src: &Path, dst: &Path) -> anyhow::Result<()> {
+    let mut last_err: Option<std::io::Error> = None;
+    for attempt in 0..6 {
+        if dst.exists() {
+            let _ = if dst.is_dir() {
+                fs::remove_dir_all(dst)
+            } else {
+                fs::remove_file(dst)
+            };
+        }
+        match fs::rename(src, dst) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                std::thread::sleep(Duration::from_millis(140 * (attempt + 1) as u64));
             }
         }
     }
+    Err(anyhow::anyhow!(
+        "Failed to finalize {} -> {}: {}",
+        src.display(),
+        dst.display(),
+        last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "unknown error".into())
+    ))
+}
+
+async fn download_file_resilient<F>(
+    url: &str,
+    dest: &Path,
+    expected_bytes: u64,
+    on_progress: F,
+) -> anyhow::Result<()>
+where
+    F: Fn(f64, u64, u64),
+{
+    let client = reqwest::Client::builder()
+        .user_agent("SawtFlow/1.9.1 (Windows; Tauri)")
+        .connect_timeout(Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
+        .redirect(reqwest::redirect::Policy::limited(12))
+        .build()?;
+
+    let mut last_err: Option<anyhow::Error> = None;
+
+    for attempt in 1..=DOWNLOAD_MAX_ATTEMPTS {
+        let existing_len = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+        match download_once(&client, url, dest, existing_len, expected_bytes, &on_progress).await {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                last_err = Some(err);
+                if attempt < DOWNLOAD_MAX_ATTEMPTS {
+                    let backoff = Duration::from_secs(1u64 << (attempt - 1));
+                    tokio::time::sleep(backoff).await;
+                }
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("Download failed after retries")))
+}
+
+async fn download_once<F>(
+    client: &reqwest::Client,
+    url: &str,
+    dest: &Path,
+    existing_len: u64,
+    expected_bytes: u64,
+    on_progress: &F,
+) -> anyhow::Result<()>
+where
+    F: Fn(f64, u64, u64),
+{
+    let mut req = client.get(url);
+    if existing_len > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={existing_len}-"));
+    }
+
+    let resp = req
+        .send()
+        .await
+        .map_err(|e| anyhow::anyhow!("Network connection failed while contacting server: {e}"))?;
+
+    let status = resp.status();
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && existing_len > 0 {
+        // Server says our .part file is already >= total length — verify or restart clean
+        let _ = fs::remove_file(dest);
+        return Err(anyhow::anyhow!("Restarting partial download from byte 0"));
+    }
+    if !status.is_success() {
+        return Err(anyhow::anyhow!(
+            "Download server returned HTTP {} ({})",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("Error")
+        ));
+    }
+
+    let resuming = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0;
+    let remaining_len = resp.content_length().unwrap_or(0);
+    let total = if resuming {
+        if remaining_len > 0 {
+            existing_len + remaining_len
+        } else {
+            expected_bytes
+        }
+    } else if remaining_len > 0 {
+        remaining_len
+    } else {
+        expected_bytes
+    };
+
+    let mut file = if resuming {
+        OpenOptions::new().create(true).append(true).open(dest)?
+    } else {
+        File::create(dest)?
+    };
+
+    let mut downloaded: u64 = if resuming { existing_len } else { 0 };
+    let mut stream = resp.bytes_stream();
+    let mut last_reported_pct = -1.0_f64;
+    let mut last_emit_at = Instant::now() - Duration::from_secs(1);
+
+    loop {
+        let next_chunk = tokio::time::timeout(
+            Duration::from_secs(DOWNLOAD_CHUNK_TIMEOUT_SECS),
+            stream.next(),
+        )
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!("Download timed out waiting for data from server — retrying…")
+        })?;
+
+        let Some(chunk_res) = next_chunk else {
+            break;
+        };
+        let bytes = chunk_res.map_err(|e| anyhow::anyhow!("Download stream interrupted: {e}"))?;
+        file.write_all(&bytes)?;
+        downloaded += bytes.len() as u64;
+
+        let effective_total = total.max(downloaded).max(1);
+        let pct = ((downloaded as f64 / effective_total as f64) * 100.0).min(100.0);
+        if pct - last_reported_pct >= 0.5 || last_emit_at.elapsed() >= Duration::from_millis(250) {
+            last_reported_pct = pct;
+            last_emit_at = Instant::now();
+            on_progress(pct, downloaded, effective_total);
+        }
+    }
+
     file.flush()?;
-    on_pct(100.0);
+    file.sync_all()?;
+
+    if remaining_len > 0 {
+        let expected_final = if resuming {
+            existing_len + remaining_len
+        } else {
+            remaining_len
+        };
+        if downloaded < expected_final {
+            return Err(anyhow::anyhow!(
+                "Incomplete download ({downloaded} / {expected_final} bytes) — retrying…"
+            ));
+        }
+    }
+
+    on_progress(100.0, downloaded, total.max(downloaded));
     Ok(())
 }
 
@@ -611,5 +1069,57 @@ mod tests {
         assert_eq!(std::mem::size_of::<TranscribeSessionParams>(), 24);
         assert_eq!(std::mem::size_of::<TranscribeRunParams>(), 112);
         assert_eq!(std::mem::size_of::<TranscribeWord>(), 48);
+    }
+
+    #[test]
+    fn gguf_magic_validation_rejects_html_and_accepts_gguf_header() {
+        let tmp = std::env::temp_dir().join(format!("sawt_gguf_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let bad_html = tmp.join("bad.gguf");
+        fs::write(&bad_html, b"<html><body>Blocked</body></html>").unwrap();
+        assert!(!has_gguf_magic(&bad_html));
+        assert!(!is_valid_gguf_file(&bad_html));
+
+        let good_hdr = tmp.join("hdr.gguf");
+        fs::write(&good_hdr, b"GGUF\x03\x00\x00\x00").unwrap();
+        assert!(has_gguf_magic(&good_hdr));
+        // Still below MIN_VALID_MODEL_BYTES so full validation rejects truncated GGUF
+        assert!(!is_valid_gguf_file(&good_hdr));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rename_with_retry_replaces_existing_destination() {
+        let tmp = std::env::temp_dir().join(format!("sawt_rename_test_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+
+        let src = tmp.join("model.gguf.part");
+        let dst = tmp.join("model.gguf");
+        fs::write(&dst, b"old-corrupt-content").unwrap();
+        fs::write(&src, b"GGUF-fresh-bytes").unwrap();
+
+        rename_with_retry(&src, &dst).expect("rename should replace existing file");
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"GGUF-fresh-bytes");
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    #[ignore = "Live network + native DLL smoke test run in CI on windows-latest"]
+    async fn live_runtime_download_and_load_smoke_test() {
+        let dir = download_runtime_if_needed(&|u| {
+            eprintln!("[smoke] {} {:.1}% ({:.1}/{:.1} MB)", u.stage, u.percent, u.downloaded_mb, u.total_mb);
+        })
+        .await
+        .expect("runtime download and extraction must succeed");
+        assert!(is_complete_runtime_dir(&dir), "extracted runtime dir must be complete");
+
+        let mut eng = NativeEngine::new();
+        eng.ensure_runtime_loaded()
+            .expect("native transcribe runtime + ggml deps + backends must load cleanly");
+        assert!(eng.is_runtime_ready());
     }
 }

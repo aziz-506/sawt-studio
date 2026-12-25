@@ -178,7 +178,7 @@ export function PillPreviewStage({
             }}
           >
             {isAr
-              ? 'جهّزنا عرض صَوت فلو الجديد مع دعم اللهجة السعودية والإنجليزية بدون إنترنت.'
+              ? 'جهّزنا عرض Sawt Flow الجديد مع دعم اللهجة السعودية والإنجليزية بدون إنترنت.'
               : 'Ready to ship the new Sawt Flow update with local Saudi Arabic & English dictation.'}
           </div>
 
@@ -253,7 +253,7 @@ export function PillPreviewStage({
           {previewState === 'recording' && (
             <div
               dir="ltr"
-              className="relative z-10 flex h-full w-full items-center justify-between gap-2 px-2"
+              className="relative z-10 flex h-full w-full items-center justify-between gap-2 px-1.5"
             >
               <button
                 type="button"
@@ -263,38 +263,26 @@ export function PillPreviewStage({
                 style={{ width: `${metrics.btnSize}px`, height: `${metrics.btnSize}px` }}
                 className="flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-current/12 transition-colors hover:bg-current/22"
               >
-                <HugeiconsIcon icon={Cancel01Icon} size={13} />
+                <HugeiconsIcon icon={Cancel01Icon} size={13} strokeWidth={2.2} />
               </button>
 
-              <div className="flex min-w-0 flex-1 items-center justify-center gap-2">
-                <SawtMascot
-                  mood="listening"
-                  audioLevel={0.68}
-                  size={metrics.mascotRec}
-                  rounded={7}
-                  drawVermilionBg={glass.mascotDrawBg}
-                  waveColor={glass.mascotWaveColor}
-                  eyeColor={glass.mascotEyeColor}
-                  className="shrink-0"
-                />
-                <div className="flex h-6 items-center gap-[3px]" aria-hidden="true">
-                  {PREVIEW_BARS.map((base, idx) => {
-                    const modulated = Math.max(
-                      0.18,
-                      Math.min(1, base + Math.sin((waveTick + idx * 2) * 0.6) * 0.22),
-                    )
-                    return (
-                      <span
-                        key={idx}
-                        className="w-[2.5px] rounded-full transition-[height] duration-100"
-                        style={{
-                          height: `${Math.round(4 + modulated * 16)}px`,
-                          backgroundColor: modulated > 0.58 ? '#FF421C' : glass.dotBaseColor,
-                        }}
-                      />
-                    )
-                  })}
-                </div>
+              <div className="flex h-6 flex-1 items-center justify-center gap-[3.5px]" aria-hidden="true">
+                {PREVIEW_BARS.slice(0, 9).map((base, idx) => {
+                  const modulated = Math.max(
+                    0.18,
+                    Math.min(1, base + Math.sin((waveTick + idx * 2) * 0.6) * 0.22),
+                  )
+                  return (
+                    <span
+                      key={idx}
+                      className="w-[2.6px] rounded-full transition-[height] duration-100"
+                      style={{
+                        height: `${Math.round(4 + modulated * 16)}px`,
+                        backgroundColor: glass.dotBaseColor,
+                      }}
+                    />
+                  )
+                })}
               </div>
 
               <button
@@ -305,49 +293,32 @@ export function PillPreviewStage({
                 style={{ width: `${metrics.btnSize}px`, height: `${metrics.btnSize}px` }}
                 className="flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#FF421C] text-white shadow-sm hover:brightness-110"
               >
-                <HugeiconsIcon icon={Tick01Icon} size={14} />
+                <HugeiconsIcon icon={Tick01Icon} size={14} strokeWidth={2.4} />
               </button>
             </div>
           )}
 
           {previewState === 'transcribing' && (
-            <div dir="ltr" className="relative z-10 flex h-full w-full items-center justify-center gap-2.5 px-3">
-              <SawtMascot
-                mood="thinking"
-                size={metrics.mascotRec}
-                rounded={7}
-                drawVermilionBg={glass.mascotDrawBg}
-                waveColor={glass.mascotWaveColor}
-                eyeColor={glass.mascotEyeColor}
-                className="shrink-0"
-              />
-              <div className="flex items-center gap-1">
-                {[0, 1, 2, 3, 4].map((idx) => (
-                  <span
-                    key={idx}
-                    className="sawt-dot-shimmer h-[5px] w-[5px] rounded-full"
-                    style={{
-                      backgroundColor: idx % 2 === 0 ? '#FF421C' : glass.dotBaseColor,
-                      animationDelay: `${idx * 120}ms`,
-                    }}
-                  />
-                ))}
-              </div>
+            <div dir="ltr" className="relative z-10 flex h-full w-full items-center justify-center gap-1.5 px-3">
+              {[0, 1, 2, 3, 4].map((idx) => (
+                <span
+                  key={idx}
+                  className="sawt-dot-shimmer h-[5px] w-[5px] rounded-full"
+                  style={{
+                    backgroundColor: glass.dotBaseColor,
+                    animationDelay: `${idx * 120}ms`,
+                  }}
+                />
+              ))}
             </div>
           )}
 
           {previewState === 'done' && (
             <div className="relative z-10 flex h-full w-full items-center justify-between gap-2 px-2.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <SawtMascot
-                  mood="happy"
-                  size={Math.max(20, metrics.mascotRec - 2)}
-                  rounded={7}
-                  drawVermilionBg={glass.mascotDrawBg}
-                  waveColor={glass.mascotWaveColor}
-                  eyeColor={glass.mascotEyeColor}
-                  className="shrink-0"
-                />
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500/22 text-emerald-400">
+                  <HugeiconsIcon icon={Tick01Icon} size={11} strokeWidth={2.5} />
+                </span>
                 <span className="truncate text-[11px] font-bold">
                   {isAr ? 'تم الإدراج' : 'Inserted'}
                 </span>
@@ -358,9 +329,10 @@ export function PillPreviewStage({
                   aria-label={isAr ? 'تراجع' : 'Undo'}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => onPreviewStateChange('idle')}
-                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-current/10 hover:bg-current/20"
+                  className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-current/12 px-2 text-[10px] font-bold hover:bg-current/22"
                 >
-                  <HugeiconsIcon icon={Undo02Icon} size={12} />
+                  <HugeiconsIcon icon={Undo02Icon} size={11} strokeWidth={2.2} />
+                  <span>{isAr ? 'تراجع' : 'Undo'}</span>
                 </button>
                 <button
                   type="button"

@@ -73,6 +73,8 @@ pub struct DownloadProgressPayload {
     pub model_id: String,
     pub stage: String,
     pub percent: f64,
+    pub downloaded_mb: f64,
+    pub total_mb: f64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -93,6 +95,7 @@ pub struct AppState {
     pub audio: AudioCapture,
     pub vault: Mutex<DictationVault>,
     pub is_transcribing: AtomicBool,
+    pub is_downloading: AtomicBool,
     pub hotkey_flags: Arc<HotkeyFlags>,
     pub is_quitting: AtomicBool,
     pub snooze_gen: AtomicU64,
@@ -106,6 +109,13 @@ struct TranscribingGuard(Arc<AppState>);
 impl Drop for TranscribingGuard {
     fn drop(&mut self) {
         self.0.is_transcribing.store(false, Ordering::SeqCst);
+    }
+}
+
+struct DownloadingGuard(Arc<AppState>);
+impl Drop for DownloadingGuard {
+    fn drop(&mut self) {
+        self.0.is_downloading.store(false, Ordering::SeqCst);
     }
 }
 
@@ -479,6 +489,61 @@ fn collect_monitors(overlay: &tauri::WebviewWindow) -> (Vec<MonitorBounds>, usiz
     (monitors, 0)
 }
 
+#[cfg(target_os = "windows")]
+fn configure_overlay_no_activate(overlay: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    };
+
+    if let Ok(raw) = overlay.hwnd() {
+        let hwnd = raw.0 as HWND;
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let next = ex | (WS_EX_NOACTIVATE as isize) | (WS_EX_TOOLWINDOW as isize);
+            if next != ex {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn configure_overlay_no_activate(_overlay: &tauri::WebviewWindow) {}
+
+#[cfg(target_os = "windows")]
+fn show_overlay_no_activate(overlay: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    };
+
+    configure_overlay_no_activate(overlay);
+    if let Ok(raw) = overlay.hwnd() {
+        let hwnd = raw.0 as HWND;
+        unsafe {
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+            );
+        }
+    } else {
+        let _ = overlay.show();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn show_overlay_no_activate(overlay: &tauri::WebviewWindow) {
+    let _ = overlay.show();
+}
+
 fn position_and_resize_overlay(app: &AppHandle, mode: &str, show: bool) {
     let state = app.state::<Arc<AppState>>();
     let cfg = state.config.lock().clone();
@@ -508,10 +573,11 @@ fn position_and_resize_overlay(app: &AppHandle, mode: &str, show: bool) {
             .programmatic_overlay_move
             .store(true, Ordering::SeqCst);
         *state.last_programmatic_pos.lock() = Some((px_x, px_y, now_epoch_ms()));
+        configure_overlay_no_activate(&overlay);
         let _ = overlay.set_size(LogicalSize::new(target_log_w, target_log_h));
         let _ = overlay.set_position(PhysicalPosition::new(px_x, px_y));
         if show {
-            let _ = overlay.show();
+            show_overlay_no_activate(&overlay);
         }
         state
             .programmatic_overlay_move
@@ -575,14 +641,14 @@ fn apply_capture_protection(app: &AppHandle, enabled: bool) {
 
 fn snooze_tray_label(cfg: &AppConfig, now_ms: u64) -> String {
     if is_snoozed_at(cfg.snooze_until_ms, now_ms) {
-        "استيقاظ الشريط / Wake Flow Bar".to_string()
+        "Wake Sawt Flow".to_string()
     } else {
         let dur = if cfg.snooze_duration_min == 0 {
             15
         } else {
             cfg.snooze_duration_min
         };
-        format!("إخفاء لمدة {} دقيقة / Sleep {} min", dur, dur)
+        format!("Sleep Flow Bar ({} min)", dur)
     }
 }
 
@@ -698,15 +764,17 @@ fn begin_recording(app: &AppHandle) {
         update_tray_snooze_label(app, &cfg);
     }
 
-    // Ensure active model is downloaded before starting dictation
-    let model_ready = state
-        .engine
-        .lock()
-        .list_models()
-        .into_iter()
-        .any(|m| m.id == cfg.active_model && m.downloaded);
+    // Ensure both active model GGUF and native transcribe.cpp runtime are installed
+    let (model_ready, runtime_ready) = {
+        let eng = state.engine.lock();
+        let m_ok = eng
+            .list_models()
+            .into_iter()
+            .any(|m| m.id == cfg.active_model && m.downloaded);
+        (m_ok, eng.is_runtime_ready())
+    };
 
-    if !model_ready {
+    if !model_ready || !runtime_ready {
         position_and_resize_overlay(app, "error", true);
         let mut payload = PillPayload::from_config(&cfg, "error");
         payload.error = Some(if cfg.ui_lang == "ar" {
@@ -716,6 +784,7 @@ fn begin_recording(app: &AppHandle) {
         });
         emit_pill(app, payload);
         show_and_focus_main(app);
+        let _ = app.emit("sawt://open-tab", "models");
         return;
     }
 
@@ -946,27 +1015,52 @@ async fn download_model(
     state: State<'_, Arc<AppState>>,
     model_id: String,
 ) -> Result<AppSnapshot, String> {
+    if state
+        .is_downloading
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("Another model download is already in progress.".into());
+    }
+    let _dl_guard = DownloadingGuard(state.inner().clone());
+
     let app_prog = app.clone();
     let mid_prog = model_id.clone();
-    download_model_and_runtime(&model_id, move |percent, stage| {
+    download_model_and_runtime(&model_id, move |update| {
         let _ = app_prog.emit(
             "sawt://download-progress",
             DownloadProgressPayload {
                 model_id: mid_prog.clone(),
-                stage,
-                percent,
+                stage: update.stage,
+                percent: update.percent,
+                downloaded_mb: update.downloaded_mb,
+                total_mb: update.total_mb,
             },
         );
     })
     .await
     .map_err(|e| e.to_string())?;
 
-    // Activate & preload right away so the user can dictate immediately!
+    // Persist active model and immediately refresh UI state BEFORE loading native DLLs
+    // so the downloaded GGUF always shows as downloaded even if runtime init encounters an error.
     {
         let mut cfg = state.config.lock();
         cfg.active_model = model_id.clone();
         let _ = save_config(&cfg);
     }
+    emit_state(&app);
+
+    let _ = app.emit(
+        "sawt://download-progress",
+        DownloadProgressPayload {
+            model_id: model_id.clone(),
+            stage: "loading".into(),
+            percent: 97.0,
+            downloaded_mb: 0.0,
+            total_mb: 0.0,
+        },
+    );
+
     let state_bg = state.inner().clone();
     let mid_load = model_id.clone();
     tokio::task::spawn_blocking(move || state_bg.engine.lock().load_model(&mid_load))
@@ -974,6 +1068,16 @@ async fn download_model(
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
 
+    let _ = app.emit(
+        "sawt://download-progress",
+        DownloadProgressPayload {
+            model_id: model_id.clone(),
+            stage: "ready".into(),
+            percent: 100.0,
+            downloaded_mb: 0.0,
+            total_mb: 0.0,
+        },
+    );
     emit_state(&app);
     Ok(state.snapshot())
 }
@@ -1254,6 +1358,7 @@ pub fn run() {
         audio: AudioCapture::new(),
         vault: Mutex::new(DictationVault::open()),
         is_transcribing: AtomicBool::new(false),
+        is_downloading: AtomicBool::new(false),
         hotkey_flags: hotkey_flags.clone(),
         is_quitting: AtomicBool::new(false),
         snooze_gen: AtomicU64::new(0),
@@ -1318,14 +1423,14 @@ pub fn run() {
             let show_i = MenuItem::with_id(
                 app,
                 "show",
-                "فتح صَوت فلو / Open Sawt Flow",
+                "Open Sawt Flow",
                 true,
                 None::<&str>,
             )?;
             let dict_i = MenuItem::with_id(
                 app,
                 "dictate",
-                "بدء / إيقاف الإملاء (Ctrl+Win)",
+                "Start / Stop Dictation (Ctrl+Win)",
                 true,
                 None::<&str>,
             )?;
@@ -1340,18 +1445,18 @@ pub fn run() {
             let repaste_i = MenuItem::with_id(
                 app,
                 "repaste",
-                "إعادة لصق آخر نص (Ctrl+Shift+V)",
+                "Re-Paste Last Dictation (Ctrl+Shift+V)",
                 true,
                 None::<&str>,
             )?;
-            let quit_i = MenuItem::with_id(app, "quit", "خروج / Quit", true, None::<&str>)?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit Sawt Flow", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &dict_i, &snooze_i, &repaste_i, &quit_i])?;
 
             *shared_state.snooze_menu_item.lock() = Some(snooze_i.clone());
 
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
-                .tooltip("صَوت فلو — Sawt Flow (Ctrl+Win)")
+                .tooltip("Sawt Flow (Ctrl+Win)")
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => show_and_focus_main(app),
                     "dictate" => handle_hotkey_action(app, HotkeyAction::ToggleDictation),
@@ -1395,7 +1500,10 @@ pub fn run() {
             }
             let _ = tray_builder.build(app);
 
-            // Reconcile capture privacy, snooze state, and persistent resting Flow Bar on startup
+            // Configure non-focus-stealing overlay styles + capture privacy + snooze on startup
+            if let Some(overlay) = handle.get_webview_window("overlay") {
+                configure_overlay_no_activate(&overlay);
+            }
             apply_capture_protection(&handle, cfg.hide_in_screen_capture);
             let now = now_epoch_ms();
             if is_snoozed_at(cfg.snooze_until_ms, now) {

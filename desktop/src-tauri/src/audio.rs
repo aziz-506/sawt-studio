@@ -36,6 +36,9 @@ impl AudioCapture {
         if self.is_recording() {
             return Ok(());
         }
+        if let Some(prev) = self.worker.lock().take() {
+            let _ = prev.join();
+        }
         self.buffer.lock().clear();
         self.recording.store(true, Ordering::SeqCst);
         let now = Instant::now();
@@ -109,6 +112,23 @@ impl AudioCapture {
                         None,
                     )
                 }
+                cpal::SampleFormat::F64 => {
+                    let cb = push_mono.clone();
+                    device.build_input_stream(
+                        &stream_config,
+                        move |data: &[f64], _| {
+                            let mono: Vec<f32> = data
+                                .chunks(channels)
+                                .map(|c| {
+                                    (c.iter().sum::<f64>() / c.len() as f64) as f32
+                                })
+                                .collect();
+                            cb(mono);
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
                 cpal::SampleFormat::I16 => {
                     let cb = push_mono.clone();
                     device.build_input_stream(
@@ -118,6 +138,24 @@ impl AudioCapture {
                                 .chunks(channels)
                                 .map(|c| {
                                     c.iter().map(|&s| s as f32 / 32768.0).sum::<f32>()
+                                        / c.len() as f32
+                                })
+                                .collect();
+                            cb(mono);
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
+                cpal::SampleFormat::I32 => {
+                    let cb = push_mono.clone();
+                    device.build_input_stream(
+                        &stream_config,
+                        move |data: &[i32], _| {
+                            let mono: Vec<f32> = data
+                                .chunks(channels)
+                                .map(|c| {
+                                    c.iter().map(|&s| s as f32 / 2_147_483_648.0).sum::<f32>()
                                         / c.len() as f32
                                 })
                                 .collect();
@@ -138,6 +176,62 @@ impl AudioCapture {
                                     c.iter()
                                         .map(|&s| (s as f32 - 32768.0) / 32768.0)
                                         .sum::<f32>()
+                                        / c.len() as f32
+                                })
+                                .collect();
+                            cb(mono);
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
+                cpal::SampleFormat::U32 => {
+                    let cb = push_mono.clone();
+                    device.build_input_stream(
+                        &stream_config,
+                        move |data: &[u32], _| {
+                            let mono: Vec<f32> = data
+                                .chunks(channels)
+                                .map(|c| {
+                                    c.iter()
+                                        .map(|&s| (s as f64 - 2_147_483_648.0) as f32 / 2_147_483_648.0)
+                                        .sum::<f32>()
+                                        / c.len() as f32
+                                })
+                                .collect();
+                            cb(mono);
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
+                cpal::SampleFormat::I8 => {
+                    let cb = push_mono.clone();
+                    device.build_input_stream(
+                        &stream_config,
+                        move |data: &[i8], _| {
+                            let mono: Vec<f32> = data
+                                .chunks(channels)
+                                .map(|c| {
+                                    c.iter().map(|&s| s as f32 / 128.0).sum::<f32>()
+                                        / c.len() as f32
+                                })
+                                .collect();
+                            cb(mono);
+                        },
+                        err_fn,
+                        None,
+                    )
+                }
+                cpal::SampleFormat::U8 => {
+                    let cb = push_mono.clone();
+                    device.build_input_stream(
+                        &stream_config,
+                        move |data: &[u8], _| {
+                            let mono: Vec<f32> = data
+                                .chunks(channels)
+                                .map(|c| {
+                                    c.iter().map(|&s| (s as f32 - 128.0) / 128.0).sum::<f32>()
                                         / c.len() as f32
                                 })
                                 .collect();
