@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sawt-studio"
-version = "1.0.0"
+version = "1.9.2-beta"
 description = "Whisper-like local Arabic & multilingual Speech-to-Text Studio (Web UI + CLI + OpenAI-compatible API) powered by Cohere Transcribe 2.0 & Nano."
 readme = "README.md"
 requires-python = ">=3.11"

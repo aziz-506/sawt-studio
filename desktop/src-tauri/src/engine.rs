@@ -929,7 +929,7 @@ where
     F: Fn(f64, u64, u64),
 {
     let client = reqwest::Client::builder()
-        .user_agent("SawtFlow/1.9.1 (Windows; Tauri)")
+        .user_agent("SawtFlow/1.9.2-beta (Windows; Tauri)")
         .connect_timeout(Duration::from_secs(DOWNLOAD_CONNECT_TIMEOUT_SECS))
         .redirect(reqwest::redirect::Policy::limited(12))
         .build()?;

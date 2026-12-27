@@ -534,7 +534,7 @@ export default function App() {
                   dir="ltr"
                   className="sawt-mono inline-flex shrink-0 items-center gap-1 rounded-full bg-[#FF421C] px-2 py-0.5 text-[10px] font-bold leading-none text-white"
                 >
-                  v1.9.1
+                  v1.9.2-beta
                 </span>
               </div>
               <div className="mt-0.5 text-[11px] text-[#6E635F] dark:text-[#A69C98]">

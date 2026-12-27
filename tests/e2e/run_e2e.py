@@ -2,9 +2,9 @@
 """Single CLI entrypoint for the Sawt Flow / Sawt Studio 4-tier E2E test suite.
 
 Usage:
-    python3 /home/antigravity/saudi-transcribe/tests/e2e/run_e2e.py --tier <1|2|3|4|all>
-    python3 /home/antigravity/saudi-transcribe/tests/e2e/run_e2e.py --tier 1 --list
-    python3 /home/antigravity/saudi-transcribe/tests/e2e/run_e2e.py --tier 4 --screenshots-dir /tmp/sawt-shots -v
+    python tests/e2e/run_e2e.py --tier <1|2|3|4|all>
+    python tests/e2e/run_e2e.py --tier 1 --list
+    python tests/e2e/run_e2e.py --tier 4 --screenshots-dir /tmp/sawt-shots -v
 """
 
 from __future__ import annotations
