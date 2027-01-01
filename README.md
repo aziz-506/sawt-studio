@@ -2,7 +2,7 @@
 
 # Sawt Flow
 
-![Sawt Flow with seven-day dictation activity on Android Beta 21 and the Windows Beta 17 shortcut screen](docs/showcase/cover.png)
+![Sawt Flow dictation controls with an Arabic text cursor · Android Beta 21 and Windows Beta 17](docs/showcase/cover.png)
 
 **Speak where you type.** Keep your Android keyboard or hold <kbd>Ctrl</kbd> + <kbd>Win</kbd> in a Windows editor. Sawt Flow transcribes on your device with [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
 

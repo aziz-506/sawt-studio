@@ -2,7 +2,7 @@
 
 # Sawt Flow
 
-![ملخص الأسبوع على أندرويد Beta 21 وواجهة الإملاء على ويندوز Beta 17](docs/showcase/cover.png)
+![صوتك، مكان المؤشّر. شريط الإملاء في Sawt Flow على أندرويد Beta 21 وويندوز Beta 17](docs/showcase/cover.png)
 
 **صوتك، مكان المؤشّر.** أملِ نصّك بلوحة مفاتيحك المعتادة على أندرويد، أو استخدم اختصار <kbd>Ctrl</kbd> + <kbd>Win</kbd> على ويندوز. يحوّل Sawt Flow كلامك إلى نص على جهازك باستخدام [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
 
