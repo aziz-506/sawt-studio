@@ -1,50 +1,36 @@
-**English** | [العربية](README.ar.md)
+**English** · [العربية](README.ar.md)
 
-<div align="center">
+# Sawt Flow
 
-# Sawt Flow & Sawt Studio
+![Sawt Flow private preview on Android and Windows](docs/showcase/cover.png)
 
-**The local, open-source alternative to Wispr Flow and Whisper — for Windows, macOS, Linux, and Android, with Saudi/Gulf Arabic dialect support, Arabic–English code-switching, and 14 languages automatically (Cohere Transcribe 2.0)**
+**Dictate into the field you’re already using.** Sawt Flow turns speech into text on your device. Use your usual keyboard on Android or a shortcut on Windows.
 
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-c44d23.svg)](https://opensource.org/licenses/Apache-2.0)
-[![GitHub Releases](https://img.shields.io/badge/Downloads-Windows_%7C_Linux_%7C_Android-16795a.svg)](https://github.com/aziz-506/sawt-studio/releases)
-[![Hugging Face Space](https://img.shields.io/badge/🤗_Interactive_Demo-Hugging_Face_Space-16795a.svg)](https://huggingface.co/spaces/aziz506/sawt-studio)
-[![Model Nano](https://img.shields.io/badge/🤗_Nano_(450M)-335MB_GGUF-3b82f6.svg)](https://huggingface.co/aziz506/sawt-transcribe-2.0-nano)
-[![Model 2B](https://img.shields.io/badge/🤗_Full_(2B)-1.40GB_GGUF-c44d23.svg)](https://huggingface.co/aziz506/sawt-transcribe-2.0)
+[Public releases](https://github.com/aziz-506/sawt-studio/releases) · [File transcription](#sawt-studio) · [Contributing](CONTRIBUTING.md)
 
-<br />
+## Inside Beta 16
 
-![Sawt Flow Animated Demo](assets/demo.gif)
+The screenshots show a private test build. Public downloads and the default branch follow the earlier release line. Check the version before installing.
 
-*(Watch the full video with sound in HD 1080p at [`assets/demo.mp4`](assets/demo.mp4))*
+| | Start | Finish |
+| --- | --- | --- |
+| **Android** | Focus a text field and tap the floating character. | Tap ✓ to insert at the cursor. If there is no available editor, Copy stays visible for 45 seconds. |
+| **Windows** | Hold <kbd>Ctrl</kbd> + <kbd>Win</kbd> while speaking. | Release to insert, or double-press to start hands-free and press again to finish. <kbd>Esc</kbd> cancels. |
 
-</div>
+- **On-device speech.** The native previews bundle [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) and use a shared Rust engine. Review Arabic and English mixed speech, especially names and technical terms.
+- **Your words.** On Android, optionally prioritize recurring words from saved dictations. Explicit corrections stay in your personal dictionary.
+- **Two devices.** Create a sync file in Dictionary on Android. Open it in Dictionary on Windows. Sync the device you edited first, then the other device. Keep the file private. It contains readable words and snippets. Recordings and history stay on the originating device.
 
----
+Android direct insertion uses Accessibility access to inspect and edit the focused field. You can choose copy-only mode. Check the destination before pasting manually if an editor is slow to confirm.
 
-## What Sawt Flow Gives You
+## Sawt Studio
 
-### 1. Desktop App (`desktop/` — like Wispr Flow on Windows, macOS, and Linux)
-- **No Python at all:** install the app from [GitHub Releases](https://github.com/aziz-506/sawt-studio/releases) → download the `Nano 450M (335 MB)` or `Full 2B (1.40 GB)` model from inside the app with one click → ready immediately!
-- **Global two-key shortcut (`Ctrl + Win` on Windows, customizable):**
-  - **Tap-to-toggle mode (default):** press `Ctrl + Win` and a floating **Liquid Glass bar** appears over any app (WhatsApp, Word, Chrome, VS Code, Slack…), speak → press `Ctrl + Win` again to insert the text immediately at the cursor.
-  - **Hold-to-Talk mode:** available with one toggle in Settings.
-- **Undo & Recovery Vault safety net:**
-  - Every dictation and its audio recording (`16kHz WAV`) is saved locally **before pasting** to protect you if focus is lost or you make a mistake.
-  - Instant recovery bar inside the pill (`Undo` · `Copy` · `Paste again`) + global **`Ctrl + Shift + V`** shortcut to re-paste the last text and **`Ctrl + Alt + Z`** to undo + ability to **re-transcribe audio** from history.
-  - Automatically preserves your original clipboard contents.
-- **New Sawt Flow identity (`#FF421C` + interactive Sawt character):** a clean, fast interface with no extra clutter, built with React 19 + Tauri v2 (Rust) + the native `transcribe.cpp` engine at **6.5x on CPU only**.
+For audio files, use the separate Python studio, command line or API to produce TXT, SRT, VTT and JSON. Its [Nano](https://huggingface.co/aziz506/sawt-transcribe-2.0-nano) and [Full](https://huggingface.co/aziz506/sawt-transcribe-2.0) models belong to the file transcription workflow.
 
-### 2. Android App (`android/` — fully offline `.apk`)
-- **Auto-appears like Wispr Flow above the keyboard:** the floating Sawt character appears automatically above the keyboard when you open any search or text field (TikTok, WhatsApp, Twitter, Telegram, Chrome) and quietly disappears when you close it!
-- **Magnetic docking at 6 screen-edge positions + interactive sounds:** never gets stuck on screen text, with a soft sound on start and finish and a **`✓`** button to insert text immediately — if you are outside a text field, a **temporary floating copy card** appears with a countdown.
-- **Works 100% offline on mobile:** downloads the `Nano 450M Q4_K_M (335 MB)` model inside the app and runs locally via the `transcribe.cpp` engine compiled natively for `ARM64 (arm64-v8a)` with no internet, plus an **Undo** button and full recovery history.
+[Earlier client feature guide](https://github.com/aziz-506/sawt-studio/blob/8f6bc25892e1df523327c0bc7ae5be340b2d1b37/README.md) · [Previous video demo](assets/demo.mp4)
 
-### 3. File Studio, CLI & API (`sawt/` + `web/` — like Whisper CLI + API)
-- Clean **Sawt Flow** web interface ([Hugging Face Space](https://huggingface.co/spaces/aziz506/sawt-studio)) for downloading the apps and trying click-on-any-word with **10ms** timing, and exporting transcripts as **SRT / VTT / TXT / JSON**.
-- **`sawt`** CLI similar to Whisper + a server compatible with the **OpenAI Whisper API** (`/v1/audio/transcriptions`).
-
----
+<details>
+<summary>Earlier clients and studio setup</summary>
 
 ## Available Models (hosted on Hugging Face — Apache 2.0)
 
@@ -160,3 +146,5 @@ cd desktop && npm install && npm run tauri build
 ## License
 
 Sawt Studio / Sawt Flow is licensed under **Apache-2.0**. See [LICENSE](LICENSE) and [NOTICE](NOTICE) (which covers the third-party MIT-licensed Liquid Glass components). See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines.
+
+</details>
