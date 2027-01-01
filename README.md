@@ -2,23 +2,27 @@
 
 # Sawt Flow
 
-![Sawt Flow dictation controls with an Arabic text cursor · Android Beta 21 and Windows Beta 17](docs/showcase/cover.png)
+![Sawt Flow dictation controls with an Arabic text cursor · Android Beta 22 and Windows Beta 18](docs/showcase/cover.png)
 
 **Speak where you type.** Keep your Android keyboard or hold <kbd>Ctrl</kbd> + <kbd>Win</kbd> in a Windows editor. Sawt Flow transcribes on your device with [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
 
 [Public release v1.6.0](https://github.com/aziz-506/sawt-studio/releases/tag/v1.6.0) · [Sawt Studio for files](#sawt-studio) · [Contributing](CONTRIBUTING.md)
 
-> The screens and instructions below show private previews. The public downloads and source on this branch are earlier versions.
+> Android Beta 22 and Windows Beta 18 are private previews. The public downloads and the code on this branch cover earlier versions.
 
 ## Dictate in the middle of a sentence
 
 Put the cursor after “tomorrow” in “Meet me tomorrow at the office.” Say **at nine** and confirm. The result is “Meet me tomorrow **at nine** at the office.” Select a phrase first to replace it.
 
-### Android 8+ · ARM64 · Beta 21
+### Android 8+ · ARM64 · Beta 22
 
 1. In **Settings → Keyboard**, enable **Insert at the cursor**. Android Accessibility lets Sawt Flow read and edit the active field. Choose manual copy if you prefer to keep this access off.
 2. Tap the floating button, wait for the waveform and speak. Switch apps if needed. Focus the destination with the keyboard open, then tap ✓. Tap × to cancel.
 3. If Sawt cannot confirm the insertion, **Copy** is available for **15 seconds**. Check the field before pasting to avoid duplicates.
+
+**After a long break** · With **Run in background** enabled, open a text field and bring up the keyboard. If Android stopped dictation but Accessibility stayed connected, the button can return. Tap it and wait for the listening cue. Restoring the button alone keeps the microphone off.
+
+If the button stays hidden, reopen Sawt Flow and check Accessibility and **Battery settings**. After a force-stop, open the app again.
 
 Drag the button up or down either edge. Under Settings, adjust the button and recording controls separately. With history on, Home shows your most recent saved text and a seven-day word count.
 
@@ -33,7 +37,7 @@ Drag the button up or down either edge. Under Settings, adjust the button and re
 
 </details>
 
-### Windows 10/11 · x64 · Beta 17
+### Windows 10/11 · x64 · Beta 18
 
 | To | Shortcut |
 | --- | --- |
@@ -41,13 +45,15 @@ Drag the button up or down either edge. Under Settings, adjust the button and re
 | Speak hands-free | Press the pair twice within half a second, then once to finish |
 | Cancel | <kbd>Esc</kbd> |
 
+With history enabled, Home shows your latest dictation and a seven-day word count. In History, select a word and choose **Correct selection** to save its spelling for future dictations.
+
 [View the Windows home screen](docs/showcase/windows.png)
 
 ### Your words, on both devices
 
 Save corrections and snippets in **Dictionary**. Create a sync file on Android, open it on Windows and sync the edited device first. Once the file reaches the second device, sync there. Keep the file private because it contains readable words and snippets.
 
-Audio backups are opt-in. History and recordings stay on their original device. Android can optionally prioritize frequent words from history. Mixed Arabic and English is experimental. Review names, numbers and technical terms.
+Audio backups are opt-in. History and recordings stay on their original device. Both apps can use frequent words from local history as optional recognition hints. These hints stay on each device. Mixed Arabic and English is experimental. Review names, numbers and technical terms.
 
 ## Sawt Studio
 
