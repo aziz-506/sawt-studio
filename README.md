@@ -2,26 +2,52 @@
 
 # Sawt Flow
 
-![Sawt Flow private preview on Android and Windows](docs/showcase/cover.png)
+![Sawt Flow with seven-day dictation activity on Android Beta 21 and the Windows Beta 17 shortcut screen](docs/showcase/cover.png)
 
-**Dictate into the field you’re already using.** Sawt Flow turns speech into text on your device. Use your usual keyboard on Android or a shortcut on Windows.
+**Speak where you type.** Keep your Android keyboard or hold <kbd>Ctrl</kbd> + <kbd>Win</kbd> in a Windows editor. Sawt Flow transcribes on your device with [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
 
-[Public releases](https://github.com/aziz-506/sawt-studio/releases) · [File transcription](#sawt-studio) · [Contributing](CONTRIBUTING.md)
+[Public release v1.6.0](https://github.com/aziz-506/sawt-studio/releases/tag/v1.6.0) · [Sawt Studio for files](#sawt-studio) · [Contributing](CONTRIBUTING.md)
 
-## Inside Beta 16
+> The screens and instructions below show private previews. The public downloads and source on this branch are earlier versions.
 
-The screenshots show a private test build. Public downloads and the default branch follow the earlier release line. Check the version before installing.
+## Dictate in the middle of a sentence
 
-| | Start | Finish |
-| --- | --- | --- |
-| **Android** | Focus a text field and tap the floating character. | Tap ✓ to insert at the cursor. If there is no available editor, Copy stays visible for 45 seconds. |
-| **Windows** | Hold <kbd>Ctrl</kbd> + <kbd>Win</kbd> while speaking. | Release to insert, or double-press to start hands-free and press again to finish. <kbd>Esc</kbd> cancels. |
+Put the cursor after “tomorrow” in “Meet me tomorrow at the office.” Say **at nine** and confirm. The result is “Meet me tomorrow **at nine** at the office.” Select a phrase first to replace it.
 
-- **On-device speech.** The native previews bundle [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) and use a shared Rust engine. Review Arabic and English mixed speech, especially names and technical terms.
-- **Your words.** On Android, optionally prioritize recurring words from saved dictations. Explicit corrections stay in your personal dictionary.
-- **Two devices.** Create a sync file in Dictionary on Android. Open it in Dictionary on Windows. Sync the device you edited first, then the other device. Keep the file private. It contains readable words and snippets. Recordings and history stay on the originating device.
+### Android 8+ · ARM64 · Beta 21
 
-Android direct insertion uses Accessibility access to inspect and edit the focused field. You can choose copy-only mode. Check the destination before pasting manually if an editor is slow to confirm.
+1. In **Settings → Keyboard**, enable **Insert at the cursor**. Android Accessibility lets Sawt Flow read and edit the active field. Choose manual copy if you prefer to keep this access off.
+2. Tap the floating button, wait for the waveform and speak. Switch apps if needed. Focus the destination with the keyboard open, then tap ✓. Tap × to cancel.
+3. If Sawt cannot confirm the insertion, **Copy** is available for **15 seconds**. Check the field before pasting to avoid duplicates.
+
+Drag the button up or down either edge. Under Settings, adjust the button and recording controls separately. With history on, Home shows your most recent saved text and a seven-day word count.
+
+<details>
+<summary>See Android Home, insertion settings and the personal dictionary</summary>
+
+<p>
+  <img src="docs/showcase/android.png" width="30%" alt="Latest dictation and word count">
+  <img src="docs/showcase/settings.png" width="30%" alt="Cursor insertion, transparency and size settings">
+  <img src="docs/showcase/words.png" width="30%" alt="Dictionary sync and local learning">
+</p>
+
+</details>
+
+### Windows 10/11 · x64 · Beta 17
+
+| To | Shortcut |
+| --- | --- |
+| Dictate a short phrase | Hold <kbd>Ctrl</kbd> + <kbd>Win</kbd> and release to insert |
+| Speak hands-free | Press the pair twice within half a second, then once to finish |
+| Cancel | <kbd>Esc</kbd> |
+
+[View the Windows home screen](docs/showcase/windows.png)
+
+### Your words, on both devices
+
+Save corrections and snippets in **Dictionary**. Create a sync file on Android, open it on Windows and sync the edited device first. Once the file reaches the second device, sync there. Keep the file private because it contains readable words and snippets.
+
+Audio backups are opt-in. History and recordings stay on their original device. Android can optionally prioritize frequent words from history. Mixed Arabic and English is experimental. Review names, numbers and technical terms.
 
 ## Sawt Studio
 
