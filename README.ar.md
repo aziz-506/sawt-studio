@@ -2,11 +2,11 @@
 
 # Sawt Flow
 
-![صوتك، مكان المؤشّر. شريط الإملاء في Sawt Flow على أندرويد Beta 23 وويندوز Beta 19](docs/showcase/cover.png)
+[![فيديو إطلاق Sawt Flow](docs/showcase/launch.webp)](https://cdn.jsdelivr.net/gh/aziz-506/sawt-studio@7622b662e74466d58040bc732fe2221f307762fd/docs/showcase/launch.mp4)
+
+**[شاهد بالصوت · ٣٠ ثانية](https://cdn.jsdelivr.net/gh/aziz-506/sawt-studio@7622b662e74466d58040bc732fe2221f307762fd/docs/showcase/launch.mp4)** · [الفيديو العمودي](https://cdn.jsdelivr.net/gh/aziz-506/sawt-studio@7622b662e74466d58040bc732fe2221f307762fd/docs/showcase/launch-vertical.mp4)
 
 **أملِ كلامك في خانة الكتابة مباشرة.** استخدم لوحة مفاتيحك المعتادة على أندرويد أو اختصار Ctrl + Win على ويندوز. تحوّل النسخ التجريبية الحالية صوتك إلى نص على جهازك باستخدام [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
-
-**[▶ شاهد فيديو الإطلاق · ٣٠ ثانية](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch.mp4)** · [نسخة عمودية للجوال](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch-vertical.mp4)
 
 [تحميل الإصدار العام v1.6.0](https://github.com/aziz-506/sawt-studio/releases/tag/v1.6.0) · [تفريغ الملفات الصوتية](#sawt-studio) · [دليل المساهمة](CONTRIBUTING.md)
 

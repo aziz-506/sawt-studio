@@ -2,11 +2,11 @@
 
 # Sawt Flow
 
-![Sawt Flow dictation controls with an Arabic text cursor · Android Beta 23 and Windows Beta 19](docs/showcase/cover.png)
+[![Sawt Flow launch film](docs/showcase/launch.webp)](https://cdn.jsdelivr.net/gh/aziz-506/sawt-studio@7622b662e74466d58040bc732fe2221f307762fd/docs/showcase/launch.mp4)
+
+**[Watch with sound · 30 seconds](https://cdn.jsdelivr.net/gh/aziz-506/sawt-studio@7622b662e74466d58040bc732fe2221f307762fd/docs/showcase/launch.mp4)** · [Vertical video](https://cdn.jsdelivr.net/gh/aziz-506/sawt-studio@7622b662e74466d58040bc732fe2221f307762fd/docs/showcase/launch-vertical.mp4)
 
 **Dictate into the field you’re using.** Keep your Android keyboard or use Ctrl + Win on Windows. The current previews transcribe speech on your device with [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
-
-**[▶ Watch the launch film · 30 seconds](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch.mp4)** · [Vertical version for mobile](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch-vertical.mp4)
 
 [Download v1.6.0](https://github.com/aziz-506/sawt-studio/releases/tag/v1.6.0) · [Transcribe files](#sawt-studio) · [Contribute](CONTRIBUTING.md)
 
