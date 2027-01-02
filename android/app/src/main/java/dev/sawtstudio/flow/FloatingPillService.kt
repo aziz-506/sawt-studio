@@ -2893,7 +2893,7 @@ class FloatingPillService : Service() {
                         audioPath = if (wavFile.isFile) wavFile.absolutePath else null
                     )
 
-                    // Ahmad feature: fixed notice attached to output (insert + copy card);
+                    // Added feature: fixed notice attached to output (insert + copy card);
                     // history entry above stays clean.
                     val targetPkg = SawtAccessibilityService.currentTargetPackage.value
                     // Round 4: read the field at insertion time; if the notice

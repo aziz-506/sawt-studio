@@ -18,7 +18,7 @@ import android.telecom.TelecomManager
 import android.util.Log
 
 /**
- * Ahmad round 3: heavier call simulation via a self-managed Telecom call.
+ * heavier call simulation via a self-managed Telecom call.
  *
  * Round 2 (MODE_IN_COMMUNICATION + speaker route + silent stream) did not make
  * Samsung show Mic mode / Voice Focus on the S23 Ultra. VoIP apps that DO get

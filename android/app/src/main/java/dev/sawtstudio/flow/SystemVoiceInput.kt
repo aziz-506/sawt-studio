@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Ahmad round 7: register Sawt Flow with the system as a voice-input
+ * register Sawt Flow with the system as a voice-input
  * provider, two ways:
  *  (a) [SawtRecognitionService] — official android.speech.RecognitionService,
  *      so apps using on-device speech recognition (SpeechRecognizer) can use
@@ -256,7 +256,7 @@ class SawtRecognitionService : RecognitionService() {
  *  design language (mascot, live dot waveform, circular vermilion button),
  *  auto-starts on open and returns to the previous keyboard after inserting.
  *  Samsung's Voice input picker does not offer third-party services (proven
- *  on Ahmad's phone), so switching to Sawt Flow Voice via the keyboard
+ *  on the phone), so switching to Sawt Flow Voice via the keyboard
  *  switcher is the route. */
 class SawtVoiceInputMethodService : InputMethodService() {
     private var session: SawtVoiceSession? = null

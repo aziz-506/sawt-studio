@@ -41,11 +41,11 @@ class AudioRecorder16k {
     var lastError: String? = null
         private set
 
-    // Ahmad feature: noise isolation (call-style capture + effects + spectral denoise)
+    // Added feature: noise isolation (call-style capture + effects + spectral denoise)
     @Volatile private var noiseIsolation = true
     private var audioEffects: List<AudioEffect> = emptyList()
 
-    // Ahmad round 2: VoIP-call simulation so Samsung Mic mode / Voice Focus may
+    // VoIP-call simulation so Samsung Mic mode / Voice Focus may
     // appear in Quick Settings during dictation (speakerphone VoIP route).
     private var callSimAudioManager: AudioManager? = null
     private var callSimPrevMode: Int = AudioManager.MODE_NORMAL
@@ -53,7 +53,7 @@ class AudioRecorder16k {
     private var callSimSilentTrack: AudioTrack? = null
     @Volatile private var callSimActive = false
 
-    // Ahmad round 3: pre-warmed AudioRecord (created, not started) so tap ->
+    // pre-warmed AudioRecord (created, not started) so tap ->
     // capture has no init latency; plus capture-first ordering below.
     private var warmedRecorder: AudioRecord? = null
     private var warmedNoiseIsolation: Boolean? = null

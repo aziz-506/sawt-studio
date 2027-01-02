@@ -48,30 +48,30 @@ object DictationVault {
     private const val KEY_AUTO_SHOW_ON_INPUT = "auto_show_on_input"
     private const val KEY_HAPTICS = "haptics"
 
-    // Ahmad features (2027-01-01): noise isolation + fixed notice text
-    private const val KEY_NOISE_ISOLATION = "ahmad_noise_isolation"
-    private const val KEY_NOTICE_ENABLED = "ahmad_notice_enabled"
-    private const val KEY_NOTICE_TEXT = "ahmad_notice_text"
-    private const val KEY_NOTICE_POSITION = "ahmad_notice_position" // "top" | "bottom"
-    private const val KEY_NOTICE_APP_MODE = "ahmad_notice_app_mode" // "blacklist" (default) | "whitelist"
-    private const val KEY_NOTICE_APPS = "ahmad_notice_apps" // selected package names
-    private const val KEY_NOTICE_ON_COPY = "ahmad_notice_on_copy"
+    // Added features: noise isolation + fixed notice text
+    private const val KEY_NOISE_ISOLATION = "noise_isolation"
+    private const val KEY_NOTICE_ENABLED = "notice_enabled"
+    private const val KEY_NOTICE_TEXT = "notice_text"
+    private const val KEY_NOTICE_POSITION = "notice_position" // "top" | "bottom"
+    private const val KEY_NOTICE_APP_MODE = "notice_app_mode" // "blacklist" (default) | "whitelist"
+    private const val KEY_NOTICE_APPS = "notice_apps" // selected package names
+    private const val KEY_NOTICE_ON_COPY = "notice_on_copy"
     // Round 5 bilingual notice. KEY_NOTICE_TEXT stays the Arabic text so the
     // user's existing edited Arabic notice migrates untouched.
-    private const val KEY_NOTICE_TEXT_EN = "ahmad_notice_text_en"
-    private const val KEY_NOTICE_LANG_MODE = "ahmad_notice_lang_mode" // "follow" (default) | "ar" | "en"
-    private const val KEY_CALL_SIMULATION = "ahmad_call_simulation"
+    private const val KEY_NOTICE_TEXT_EN = "notice_text_en"
+    private const val KEY_NOTICE_LANG_MODE = "notice_lang_mode" // "follow" (default) | "ar" | "en"
+    private const val KEY_CALL_SIMULATION = "call_simulation"
     // Round 7: undo toast customization
-    private const val KEY_UNDO_ENABLED = "ahmad_undo_enabled"
-    private const val KEY_UNDO_DURATION_SEC = "ahmad_undo_duration_sec"
+    private const val KEY_UNDO_ENABLED = "undo_enabled"
+    private const val KEY_UNDO_DURATION_SEC = "undo_duration_sec"
     // Round 9: history/storage retention. All rules OFF by default so an
-    // in-place update never deletes Ahmad's existing history unannounced.
-    private const val KEY_RET_AGE_ENABLED = "ahmad_ret_age_enabled"
-    private const val KEY_RET_AGE_DAYS = "ahmad_ret_age_days"
-    private const val KEY_RET_SIZE_ENABLED = "ahmad_ret_size_enabled"
-    private const val KEY_RET_SIZE_MB = "ahmad_ret_size_mb"
-    private const val KEY_RET_COUNT_ENABLED = "ahmad_ret_count_enabled"
-    private const val KEY_RET_COUNT_MAX = "ahmad_ret_count_max"
+    // in-place update never deletes existing history unannounced.
+    private const val KEY_RET_AGE_ENABLED = "retention_age_enabled"
+    private const val KEY_RET_AGE_DAYS = "retention_age_days"
+    private const val KEY_RET_SIZE_ENABLED = "retention_size_enabled"
+    private const val KEY_RET_SIZE_MB = "retention_size_mb"
+    private const val KEY_RET_COUNT_ENABLED = "retention_count_enabled"
+    private const val KEY_RET_COUNT_MAX = "retention_count_max"
     const val DEFAULT_NOTICE_TEXT =
         "هذا النص تم تفريغه من خلال ميزة تفريغ الصوت، الرجاء الانتباه إذا كان في أشياء مو دقيقة أو كلمات مو صحيحة لأنه تم تفريغه صوتياً. استخدم ذاكرتك والسياق والمعرفة لمقاربة المعنى وتدقيق إذا كان في شيء مو واضح."
     const val DEFAULT_NOTICE_TEXT_EN =
@@ -521,7 +521,7 @@ object DictationVault {
     }
 
     // =========================================================================
-    // Ahmad features: noise isolation + fixed notice text
+    // Added features: noise isolation + fixed notice text
     // =========================================================================
 
     fun isNoiseIsolationEnabled(context: Context): Boolean =

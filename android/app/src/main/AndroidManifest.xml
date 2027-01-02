@@ -9,10 +9,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- Ahmad round 3: self-managed Telecom call simulation during dictation -->
+    <!-- self-managed Telecom call simulation during dictation -->
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
 
-    <!-- Ahmad round 2: list launchable apps for per-app notice rules -->
+    <!-- list launchable apps for per-app notice rules -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -69,7 +69,7 @@
                 android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <!-- Ahmad round 3: self-managed VoIP call so Samsung may show Mic mode / Voice Focus -->
+        <!-- self-managed VoIP call so Samsung may show Mic mode / Voice Focus -->
         <service
             android:name=".SawtConnectionService"
             android:exported="true"
@@ -79,7 +79,7 @@
             </intent-filter>
         </service>
 
-        <!-- Ahmad round 7 (a): official speech recognition service, so
+        <!-- official speech recognition service, so
              on-device apps can use Sawt when it is the system default -->
         <service
             android:name=".SawtRecognitionService"
@@ -95,7 +95,7 @@
                 android:resource="@xml/recognition_service" />
         </service>
 
-        <!-- Ahmad round 7 (b): voice-only input method (no keyboard), so it
+        <!-- voice-only input method (no keyboard), so it
              can appear in Samsung keyboard / voice-input lists -->
         <service
             android:name=".SawtVoiceInputMethodService"

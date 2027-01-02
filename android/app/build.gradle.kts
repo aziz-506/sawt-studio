@@ -13,8 +13,8 @@ android {
         applicationId = "dev.sawtstudio.flow"
         minSdk = 26
         targetSdk = 35
-        versionCode = 108
-        versionName = "1.9.2-beta-ahmad9"
+        versionCode = 22
+        versionName = "1.9.2-beta"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -32,32 +32,10 @@ android {
         }
     }
 
-    // Optional release signing: if a local keystore.properties exists two
-    // levels above android/ (never committed), release builds are signed
-    // with that persistent key so updates install in place. Without it,
-    // release builds fall back to the debug key, as upstream does.
-    val keystorePropsFile = rootProject.file("../../keystore.properties")
-    signingConfigs {
-        if (keystorePropsFile.isFile) {
-            create("release") {
-                val props = java.util.Properties()
-                keystorePropsFile.inputStream().use { props.load(it) }
-                storeFile = rootProject.file(props.getProperty("storeFile"))
-                storePassword = props.getProperty("storePassword")
-                keyAlias = props.getProperty("keyAlias")
-                keyPassword = props.getProperty("keyPassword")
-            }
-        }
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (keystorePropsFile.isFile) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("debug")
         }
         debug {
             isDebuggable = true

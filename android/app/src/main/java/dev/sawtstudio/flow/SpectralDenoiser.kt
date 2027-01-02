@@ -9,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Lightweight in-app speech denoiser for 16 kHz mono audio (Ahmad feature, 2027-01-01).
+ * Lightweight in-app speech denoiser for 16 kHz mono audio (added feature).
  *
  * RNNoise expects 48 kHz and a native build; resampling 16k->48k->16k around it risks
  * artifacts and bloat, so this is a pure-Kotlin STFT spectral-gating denoiser designed

@@ -2627,7 +2627,7 @@ private fun SettingsAndModelsScreen(
             }
         }
 
-        // Ahmad features: noise isolation + fixed notice text
+        // Added features: noise isolation + fixed notice text
         item {
             ContentCard(contentPadding = PaddingValues(18.dp)) {
                 Text(
@@ -2881,7 +2881,7 @@ private fun SettingsAndModelsScreen(
                         onToggle = onNoticeAppToggle
                     )
                 }
-                // Ahmad round 7: undo button customization + system voice input
+                // undo button customization + system voice input
                 HorizontalDivider(color = SurfaceHairline, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
                 var undoEnabled by remember { mutableStateOf(DictationVault.isUndoEnabled(context)) }
                 var undoSec by remember { mutableFloatStateOf(DictationVault.getUndoDurationSec(context)) }
@@ -2958,7 +2958,7 @@ private fun SettingsAndModelsScreen(
                         textAlign = TextAlign.Center
                     )
                 }
-                // Ahmad round 9: history & storage retention
+                // history & storage retention
                 HorizontalDivider(color = SurfaceHairline, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
                 Text(
                     text = if (isAr) "السجل والتخزين" else "History & storage",
@@ -3203,7 +3203,7 @@ private fun SettingsAndModelsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Sawt Flow v1.9.2-beta-ahmad · 100% Offline",
+                    text = "Sawt Flow v1.9.2-beta · 100% Offline",
                     fontSize = 11.5.sp,
                     color = TextTertiary
                 )
@@ -3360,7 +3360,7 @@ private fun NoticeAppPicker(
                     query.isBlank() || it.label.contains(query, ignoreCase = true) ||
                         it.pkg.contains(query, ignoreCase = true)
                 }
-                // Selected first so Ahmad sees his choices without scrolling.
+                // Selected first so the user sees their choices without scrolling.
                 val ordered = filtered.sortedWith(
                     compareByDescending<NoticeAppEntry> { selectedApps.contains(it.pkg) }
                         .thenBy { it.label.lowercase() }

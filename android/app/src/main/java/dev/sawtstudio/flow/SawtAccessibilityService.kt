@@ -60,7 +60,7 @@ class SawtAccessibilityService : AccessibilityService() {
         private val _isSearchFieldFocused = MutableStateFlow(false)
         val isSearchFieldFocused: StateFlow<Boolean> = _isSearchFieldFocused
 
-        // Ahmad round 2: foreground app package for per-app notice rules.
+        // foreground app package for per-app notice rules.
         private val _currentTargetPackage = MutableStateFlow("")
         val currentTargetPackage: StateFlow<String> = _currentTargetPackage
 
