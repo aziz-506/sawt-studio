@@ -21,6 +21,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -51,6 +53,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -128,6 +131,16 @@ fun SawtFlowApp() {
     var cleanStyle by remember { mutableStateOf(DictationVault.isCleanStyle(context)) }
     var soundCues by remember { mutableStateOf(DictationVault.isSoundCuesEnabled(context)) }
     var haptics by remember { mutableStateOf(DictationVault.isHapticsEnabled(context)) }
+    var noiseIsolation by remember { mutableStateOf(DictationVault.isNoiseIsolationEnabled(context)) }
+    var callSimulation by remember { mutableStateOf(DictationVault.isCallSimulationEnabled(context)) }
+    var noticeEnabled by remember { mutableStateOf(DictationVault.isNoticeEnabled(context)) }
+    var noticeTextAr by remember { mutableStateOf(DictationVault.getNoticeTextAr(context)) }
+    var noticeTextEn by remember { mutableStateOf(DictationVault.getNoticeTextEn(context)) }
+    var noticeLangMode by remember { mutableStateOf(DictationVault.getNoticeLangMode(context)) }
+    var noticePosition by remember { mutableStateOf(DictationVault.getNoticePosition(context)) }
+    var noticeAppMode by remember { mutableStateOf(DictationVault.getNoticeAppMode(context)) }
+    var noticeApps by remember { mutableStateOf(DictationVault.getNoticeApps(context)) }
+    var noticeOnCopy by remember { mutableStateOf(DictationVault.isNoticeOnCopy(context)) }
     var userStoppedManually by remember { mutableStateOf(false) }
     var modelRefreshTick by remember { mutableIntStateOf(0) }
     var lastErrorText by remember { mutableStateOf(CrashGuard.readLastError(context)) }
@@ -585,7 +598,7 @@ fun SawtFlowApp() {
                                                 testRecording = true
                                                 scope.launch {
                                                     val ok = withContext(Dispatchers.IO) {
-                                                        testRecorder.start(onLevel = { lvl, _ -> testAmp = lvl })
+                                                        testRecorder.start(onLevel = { lvl, _ -> testAmp = lvl }, noiseIsolationEnabled = DictationVault.isNoiseIsolationEnabled(context), context = context)
                                                     }
                                                     if (!ok) {
                                                         testRecording = false
@@ -600,14 +613,14 @@ fun SawtFlowApp() {
                                             }
                                         },
                                         onCopy = { txt ->
-                                            SawtAccessibilityService.copyToClipboard(context, txt)
+                                            SawtAccessibilityService.copyToClipboard(context, DictationVault.applyNotice(context, txt, targetPackage = null, isCopy = true))
                                             SoundCuePlayer.playInserted(context)
                                             Toast.makeText(context, if (isAr) "تم النسخ ✓" else "Copied ✓", Toast.LENGTH_SHORT).show()
                                         },
                                         onShare = { txt ->
                                             val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, txt)
+                                                putExtra(Intent.EXTRA_TEXT, DictationVault.applyNotice(context, txt, targetPackage = null, isCopy = true))
                                             }
                                             context.startActivity(Intent.createChooser(sendIntent, null))
                                         },
@@ -683,6 +696,16 @@ fun SawtFlowApp() {
                                         cleanStyle = cleanStyle,
                                         soundCues = soundCues,
                                         haptics = haptics,
+                                        noiseIsolation = noiseIsolation,
+                                        callSimulation = callSimulation,
+                                        noticeEnabled = noticeEnabled,
+                                        noticeTextAr = noticeTextAr,
+                                        noticeTextEn = noticeTextEn,
+                                        noticeLangMode = noticeLangMode,
+                                        noticePosition = noticePosition,
+                                        noticeAppMode = noticeAppMode,
+                                        noticeApps = noticeApps,
+                                        noticeOnCopy = noticeOnCopy,
                                         hasMic = hasMic,
                                         hasOverlay = hasOverlay,
                                         hasAccessibility = hasAccessibility,
@@ -785,6 +808,47 @@ fun SawtFlowApp() {
                                         onHapticsChange = { enabled ->
                                             haptics = enabled
                                             DictationVault.setHapticsEnabled(context, enabled)
+                                        },
+                                        onNoiseIsolationChange = { enabled ->
+                                            noiseIsolation = enabled
+                                            DictationVault.setNoiseIsolationEnabled(context, enabled)
+                                        },
+                                        onCallSimulationChange = { enabled ->
+                                            callSimulation = enabled
+                                            DictationVault.setCallSimulationEnabled(context, enabled)
+                                            if (enabled) SawtCallSimulation.ensureAccount(context)
+                                        },
+                                        onNoticeEnabledChange = { enabled ->
+                                            noticeEnabled = enabled
+                                            DictationVault.setNoticeEnabled(context, enabled)
+                                        },
+                                        onNoticeTextChange = { lang, txt ->
+                                            if (lang == "en") noticeTextEn = txt else noticeTextAr = txt
+                                            DictationVault.setNoticeTextForLang(context, lang, txt)
+                                        },
+                                        onNoticeLangModeChange = { mode ->
+                                            noticeLangMode = mode
+                                            DictationVault.setNoticeLangMode(context, mode)
+                                        },
+                                        onNoticeReset = { lang ->
+                                            val def = DictationVault.resetNoticeTextForLang(context, lang)
+                                            if (lang == "en") noticeTextEn = def else noticeTextAr = def
+                                        },
+                                        onNoticePositionChange = { pos ->
+                                            noticePosition = pos
+                                            DictationVault.setNoticePosition(context, pos)
+                                        },
+                                        onNoticeAppModeChange = { mode ->
+                                            noticeAppMode = mode
+                                            DictationVault.setNoticeAppMode(context, mode)
+                                        },
+                                        onNoticeAppToggle = { pkg, selected ->
+                                            noticeApps = if (selected) noticeApps + pkg else noticeApps - pkg
+                                            DictationVault.setNoticeAppSelected(context, pkg, selected)
+                                        },
+                                        onNoticeOnCopyChange = { enabled ->
+                                            noticeOnCopy = enabled
+                                            DictationVault.setNoticeOnCopy(context, enabled)
                                         }
                                     )
                                 }
@@ -2180,6 +2244,16 @@ private fun SettingsAndModelsScreen(
     cleanStyle: Boolean,
     soundCues: Boolean,
     haptics: Boolean,
+    noiseIsolation: Boolean,
+    callSimulation: Boolean,
+    noticeEnabled: Boolean,
+    noticeTextAr: String,
+    noticeTextEn: String,
+    noticeLangMode: String,
+    noticePosition: String,
+    noticeAppMode: String,
+    noticeApps: Set<String>,
+    noticeOnCopy: Boolean,
     hasMic: Boolean,
     hasOverlay: Boolean,
     hasAccessibility: Boolean,
@@ -2203,7 +2277,17 @@ private fun SettingsAndModelsScreen(
     onLanguageChange: (String) -> Unit,
     onCleanStyleChange: (Boolean) -> Unit,
     onSoundCuesChange: (Boolean) -> Unit,
-    onHapticsChange: (Boolean) -> Unit
+    onHapticsChange: (Boolean) -> Unit,
+    onNoiseIsolationChange: (Boolean) -> Unit,
+    onCallSimulationChange: (Boolean) -> Unit,
+    onNoticeEnabledChange: (Boolean) -> Unit,
+    onNoticeTextChange: (String, String) -> Unit,
+    onNoticeLangModeChange: (String) -> Unit,
+    onNoticeReset: (String) -> Unit,
+    onNoticePositionChange: (String) -> Unit,
+    onNoticeAppModeChange: (String) -> Unit,
+    onNoticeAppToggle: (String, Boolean) -> Unit,
+    onNoticeOnCopyChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     var vocabTab by remember { mutableIntStateOf(0) } // 0 = Dictionary, 1 = Snippets
@@ -2543,6 +2627,499 @@ private fun SettingsAndModelsScreen(
             }
         }
 
+        // Ahmad features: noise isolation + fixed notice text
+        item {
+            ContentCard(contentPadding = PaddingValues(18.dp)) {
+                Text(
+                    text = if (isAr) "عزل الضوضاء والتنبيه الثابت" else "Noise isolation & fixed notice",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(6.dp))
+                SettingToggleRow(
+                    label = if (isAr) "عزل الضوضاء" else "Noise isolation",
+                    subtitle = if (isAr) "تسجيل بأسلوب المكالمة + تنضيف صوت داخل التطبيق قبل التفريغ" else "Call-style capture + in-app denoising before transcription",
+                    checked = noiseIsolation,
+                    onCheckedChange = onNoiseIsolationChange
+                )
+                if (noiseIsolation) {
+                    Spacer(Modifier.height(6.dp))
+                    SettingToggleRow(
+                        label = if (isAr) "محاكاة مكالمة أثناء الإملاء" else "Simulate call while dictating",
+                        subtitle = if (isAr) "مكالمة إنترنت وهمية عبر نظام الهاتف حتى يظهر خيار Mic mode وVoice Focus تبع سامسونج وقت التسجيل" else "Self-managed VoIP call via Telecom so Samsung Mic mode / Voice Focus may appear while recording",
+                        checked = callSimulation,
+                        onCheckedChange = onCallSimulationChange
+                    )
+                    val accountEnabled = remember(callSimulation) {
+                        SawtCallSimulation.isAccountEnabled(context)
+                    }
+                    if (callSimulation && accountEnabled == false) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (isAr) "حساب مكالمات Sawt Flow غير مفعّل بالنظام. فعّله من إعدادات الهاتف ← التطبيقات الافتراضية ← حسابات المكالمات، وبعدها جرّب الإملاء واسحب الشاشة من فوق مرتين وشوف خيار Mic mode."
+                            else "Sawt Flow calling account is not enabled. Enable it in system settings (Default apps / Calling accounts), then dictate and swipe down twice to look for Mic mode.",
+                            fontSize = 11.5.sp,
+                            color = TextSecondary,
+                            lineHeight = 16.sp
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LiquidGlassButton(
+                            onClick = {
+                                try {
+                                    context.startActivity(
+                                        Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                } catch (_: Throwable) {
+                                    try {
+                                        context.startActivity(
+                                            Intent(android.provider.Settings.ACTION_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    } catch (_: Throwable) {}
+                                }
+                            },
+                            tintedVermilion = false,
+                            contentPadding = PaddingValues(vertical = 8.dp)
+                        ) {
+                            Text(
+                                if (isAr) "فتح إعدادات الهاتف" else "Open system settings",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = SurfaceHairline, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
+                SettingToggleRow(
+                    label = if (isAr) "إرفاق تنبيه ثابت مع النص المفرّغ" else "Attach fixed notice to dictated text",
+                    subtitle = if (isAr) "بينضاف تلقائياً عند الإدخال أو النسخ، مع سطر فاضي بينه وبين النص. ما بيتكرر التنبيه إذا موجود أصلاً بخانة الكتابة" else "Added automatically on insert/copy, separated by a blank line. Not repeated if already in the input field",
+                    checked = noticeEnabled,
+                    onCheckedChange = onNoticeEnabledChange
+                )
+                if (noticeEnabled) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (isAr) "مكان التنبيه" else "Notice position",
+                        fontSize = 12.5.sp,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "top" to (if (isAr) "فوق النص" else "Above text"),
+                            "bottom" to (if (isAr) "تحت النص" else "Below text")
+                        ).forEach { (pos, lbl) ->
+                            val sel = noticePosition == pos
+                            LiquidGlassButton(
+                                onClick = { onNoticePositionChange(pos) },
+                                tintedVermilion = sel,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = if (isAr) "لغة التنبيه" else "Notice language",
+                        fontSize = 12.5.sp,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "follow" to (if (isAr) "يتبع لغة التطبيق" else "Follow app language"),
+                            "ar" to (if (isAr) "عربي دائماً" else "Always Arabic"),
+                            "en" to (if (isAr) "إنجليزي دائماً" else "Always English")
+                        ).forEach { (mode, lbl) ->
+                            val sel = noticeLangMode == mode
+                            LiquidGlassButton(
+                                onClick = { onNoticeLangModeChange(mode) },
+                                tintedVermilion = sel,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Text(lbl, fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    // Edit-language tabs: edit either text regardless of mode.
+                    var noticeEditLang by remember(isAr) {
+                        mutableStateOf(
+                            when (noticeLangMode) {
+                                "ar", "en" -> noticeLangMode
+                                else -> if (isAr) "ar" else "en"
+                            }
+                        )
+                    }
+                    Text(
+                        text = if (isAr) "نص التنبيه" else "Notice text",
+                        fontSize = 12.5.sp,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "ar" to "عربي",
+                            "en" to "English"
+                        ).forEach { (lang, lbl) ->
+                            val sel = noticeEditLang == lang
+                            LiquidGlassButton(
+                                onClick = { noticeEditLang = lang },
+                                tintedVermilion = sel,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(lbl, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(SurfaceCardElevated)
+                            .border(0.8.dp, SurfaceHairline, RoundedCornerShape(13.dp))
+                            .padding(horizontal = 13.dp, vertical = 11.dp)
+                    ) {
+                        BasicTextField(
+                            value = if (noticeEditLang == "en") noticeTextEn else noticeTextAr,
+                            onValueChange = { txt -> onNoticeTextChange(noticeEditLang, txt) },
+                            textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp, lineHeight = 19.sp),
+                            cursorBrush = SolidColor(SawtBrand.Vermilion),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    LiquidGlassButton(
+                        onClick = { onNoticeReset(noticeEditLang) },
+                        tintedVermilion = false,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = if (isAr) {
+                                if (noticeEditLang == "en") "إعادة تعيين النص الإنجليزي للافتراضي"
+                                else "إعادة تعيين النص العربي للافتراضي"
+                            } else {
+                                if (noticeEditLang == "en") "Reset English text to default"
+                                else "Reset Arabic text to default"
+                            },
+                            fontSize = 11.5.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 2,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    SettingToggleRow(
+                        label = if (isAr) "إرفاق التنبيه عند النسخ اليدوي" else "Attach notice when copying manually",
+                        subtitle = if (isAr) "عند النسخ أو المشاركة، لأن وجهة اللصق غير معروفة" else "On copy/share, since the paste destination is unknown",
+                        checked = noticeOnCopy,
+                        onCheckedChange = onNoticeOnCopyChange
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (isAr) "التنبيه حسب التطبيق" else "Notice per app",
+                        fontSize = 12.5.sp,
+                        color = TextSecondary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "blacklist" to (if (isAr) "كل التطبيقات إلا المختارة" else "All except selected"),
+                            "whitelist" to (if (isAr) "بس التطبيقات المختارة" else "Only selected")
+                        ).forEach { (mode, lbl) ->
+                            val sel = noticeAppMode == mode
+                            LiquidGlassButton(
+                                onClick = { onNoticeAppModeChange(mode) },
+                                tintedVermilion = sel,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Text(lbl, fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (isAr) {
+                            if (noticeAppMode == "whitelist") "اختر التطبيقات اللي بينرفق التنبيه فيها بس، والباقي بيطلع النص فيه نضيف."
+                            else "التنبيه بينرفق بكل التطبيقات، إلا اللي بتختارها هون."
+                        } else {
+                            if (noticeAppMode == "whitelist") "Notice only in the apps you select below."
+                            else "Notice in all apps except the ones you select below."
+                        },
+                        fontSize = 11.5.sp,
+                        color = TextSecondary,
+                        lineHeight = 16.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    NoticeAppPicker(
+                        isAr = isAr,
+                        selectedApps = noticeApps,
+                        onToggle = onNoticeAppToggle
+                    )
+                }
+                // Ahmad round 7: undo button customization + system voice input
+                HorizontalDivider(color = SurfaceHairline, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
+                var undoEnabled by remember { mutableStateOf(DictationVault.isUndoEnabled(context)) }
+                var undoSec by remember { mutableFloatStateOf(DictationVault.getUndoDurationSec(context)) }
+                SettingToggleRow(
+                    label = if (isAr) "زر التراجع بعد الإدخال" else "Undo button after inserting",
+                    subtitle = if (isAr) "إذا ألغيته، ما بيظهر زر التراجع وبترجع الفقاعة لوضعها الطبيعي مباشرة" else "If off, no Undo button appears and the bubble returns to normal immediately",
+                    checked = undoEnabled,
+                    onCheckedChange = { enabled ->
+                        undoEnabled = enabled
+                        DictationVault.setUndoEnabled(context, enabled)
+                    }
+                )
+                if (undoEnabled) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (isAr) "مدة ظهور زر التراجع: ${if (undoSec % 1f == 0f) undoSec.toInt().toString() else undoSec.toString()} ثانية"
+                        else "Undo button duration: ${if (undoSec % 1f == 0f) undoSec.toInt().toString() else undoSec.toString()} seconds",
+                        fontSize = 12.5.sp,
+                        color = TextSecondary
+                    )
+                    Slider(
+                        value = undoSec,
+                        onValueChange = { v ->
+                            undoSec = v
+                            DictationVault.setUndoDurationSec(context, v)
+                        },
+                        valueRange = 1f..10f,
+                        steps = 17,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                HorizontalDivider(color = SurfaceHairline, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
+                Text(
+                    text = if (isAr) "Sawt كخدمة إدخال صوتي بالنظام" else "Sawt as system voice input",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isAr) "فعّلها من إعدادات الهاتف: الإدارة العامة ← قائمة لوحات المفاتيح والافتراضي ← فعّل Sawt Flow Voice. ملاحظة مثبتة بالتجربة: قائمة الإدخال الصوتي بكيبورد Samsung ما بتعرض إلا Samsung وGoogle، فما رح تلاقي Sawt فيها. الطريقة الصح: لما بدك تملي، بدّل لخدمة Sawt Flow Voice من زر تبديل لوحة المفاتيح (أسفل الشاشة)، بتبدأ تسمع فوراً، وبعد الإدراج بترجع لكيبوردك تلقائياً. والتطبيقات اللي بتستخدم الإدخال الصوتي على الجهاز (On-device) بتقدر تستخدمها لما تكون الخدمة الافتراضية بالنظام."
+                    else "Enable it in phone settings: General management → Keyboard list and default → turn on Sawt Flow Voice. Proven on device: Samsung Keyboard's Voice input list only offers Samsung and Google, so Sawt will not appear there. The working route: when you want to dictate, switch to Sawt Flow Voice from the keyboard-switch button (bottom of the screen); it starts listening immediately and returns to your keyboard automatically after inserting. On-device voice apps can use it when it is the system default recognition service.",
+                    fontSize = 11.5.sp,
+                    color = TextSecondary,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                LiquidGlassButton(
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        } catch (_: Throwable) {
+                            try {
+                                context.startActivity(
+                                    Intent(android.provider.Settings.ACTION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            } catch (_: Throwable) {}
+                        }
+                    },
+                    tintedVermilion = false,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        if (isAr) "فتح إعدادات الإدخال بالنظام" else "Open system input settings",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                // Ahmad round 9: history & storage retention
+                HorizontalDivider(color = SurfaceHairline, thickness = 0.7.dp, modifier = Modifier.padding(vertical = 8.dp))
+                Text(
+                    text = if (isAr) "السجل والتخزين" else "History & storage",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TextPrimary
+                )
+                Spacer(Modifier.height(4.dp))
+                var retStats by remember { mutableStateOf(DictationVault.historyStats(context)) }
+                fun refreshRetStats() { retStats = DictationVault.historyStats(context) }
+                val retMb = retStats.first / (1024.0 * 1024.0)
+                Text(
+                    text = if (isAr) "المستهلك حالياً: ${"%.1f".format(retMb)} ميغابايت · ${retStats.second} إدخال بالسجل"
+                    else "Currently used: ${"%.1f".format(retMb)} MB · ${retStats.second} history entries",
+                    fontSize = 11.5.sp,
+                    color = TextSecondary,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isAr) "القواعد الثلاث مطفأة افتراضياً حتى ما ينحذف شي من سجلك الحالي دون علمك. فعّل اللي بدك ياها وعدّل قيمتها، وبتتطبق عند فتح التطبيق وبعد كل إملاء، والأقدم بينحذف أولاً مع ملف صوته."
+                    else "All three rules are off by default so nothing in your current history is deleted without you knowing. Enable the ones you want and adjust their values; they apply when the app opens and after each dictation, oldest first, audio file included.",
+                    fontSize = 11.5.sp,
+                    color = TextSecondary,
+                    lineHeight = 16.sp
+                )
+                Spacer(Modifier.height(8.dp))
+                var retAgeOn by remember { mutableStateOf(DictationVault.isRetentionAgeEnabled(context)) }
+                var retAgeDays by remember { mutableFloatStateOf(DictationVault.getRetentionAgeDays(context).toFloat()) }
+                SettingToggleRow(
+                    label = if (isAr) "حذف الأقدم من مدة معينة" else "Delete older than a set age",
+                    subtitle = if (isAr) "بينحذف الإدخال وملف صوته بعد ما يتجاوز المدة" else "Entry and its audio are deleted once older than this",
+                    checked = retAgeOn,
+                    onCheckedChange = { v ->
+                        retAgeOn = v
+                        DictationVault.setRetentionAgeEnabled(context, v)
+                        refreshRetStats()
+                    }
+                )
+                if (retAgeOn) {
+                    Text(
+                        text = if (isAr) "المدة: ${retAgeDays.toInt()} يوم" else "Age limit: ${retAgeDays.toInt()} days",
+                        fontSize = 12.5.sp, color = TextSecondary
+                    )
+                    Slider(
+                        value = retAgeDays,
+                        onValueChange = { v -> retAgeDays = v },
+                        onValueChangeFinished = {
+                            DictationVault.setRetentionAgeDays(context, retAgeDays.toInt())
+                            refreshRetStats()
+                        },
+                        valueRange = 1f..365f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                var retSizeOn by remember { mutableStateOf(DictationVault.isRetentionSizeEnabled(context)) }
+                var retSizeMb by remember { mutableFloatStateOf(DictationVault.getRetentionSizeMb(context).toFloat()) }
+                SettingToggleRow(
+                    label = if (isAr) "حد أقصى لحجم السجل" else "Maximum history size",
+                    subtitle = if (isAr) "إذا تجاوز الحجم الحد، بينحذف الأقدم حتى ينزل تحته" else "If size exceeds the limit, oldest entries are deleted until under it",
+                    checked = retSizeOn,
+                    onCheckedChange = { v ->
+                        retSizeOn = v
+                        DictationVault.setRetentionSizeEnabled(context, v)
+                        refreshRetStats()
+                    }
+                )
+                if (retSizeOn) {
+                    Text(
+                        text = if (isAr) "الحد: ${retSizeMb.toInt()} ميغابايت" else "Limit: ${retSizeMb.toInt()} MB",
+                        fontSize = 12.5.sp, color = TextSecondary
+                    )
+                    Slider(
+                        value = retSizeMb,
+                        onValueChange = { v -> retSizeMb = v },
+                        onValueChangeFinished = {
+                            DictationVault.setRetentionSizeMb(context, retSizeMb.toInt())
+                            refreshRetStats()
+                        },
+                        valueRange = 10f..2000f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                var retCountOn by remember { mutableStateOf(DictationVault.isRetentionCountEnabled(context)) }
+                var retCountMax by remember { mutableFloatStateOf(DictationVault.getRetentionCountMax(context).toFloat()) }
+                SettingToggleRow(
+                    label = if (isAr) "حد أقصى لعدد الإدخالات" else "Maximum number of entries",
+                    subtitle = if (isAr) "بينحذف الأقدم لما يتجاوز العدد الحد" else "Oldest entries are deleted when the count exceeds the limit",
+                    checked = retCountOn,
+                    onCheckedChange = { v ->
+                        retCountOn = v
+                        DictationVault.setRetentionCountEnabled(context, v)
+                        refreshRetStats()
+                    }
+                )
+                if (retCountOn) {
+                    Text(
+                        text = if (isAr) "الحد: ${retCountMax.toInt()} إدخال" else "Limit: ${retCountMax.toInt()} entries",
+                        fontSize = 12.5.sp, color = TextSecondary
+                    )
+                    Slider(
+                        value = retCountMax,
+                        onValueChange = { v -> retCountMax = v },
+                        onValueChangeFinished = {
+                            DictationVault.setRetentionCountMax(context, retCountMax.toInt())
+                            refreshRetStats()
+                        },
+                        valueRange = 5f..200f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                var showClearHistoryConfirm by remember { mutableStateOf(false) }
+                LiquidGlassButton(
+                    onClick = { showClearHistoryConfirm = true },
+                    tintedVermilion = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp)
+                ) {
+                    Text(
+                        if (isAr) "مسح كل السجل" else "Clear all history",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center
+                    )
+                }
+                if (showClearHistoryConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showClearHistoryConfirm = false },
+                        title = {
+                            Text(if (isAr) "مسح كل السجل؟" else "Clear all history?")
+                        },
+                        text = {
+                            Text(
+                                if (isAr) "رح ينحذف كل إدخالات السجل وملفاتها الصوتية نهائياً. النماذج والقاموس والإعدادات ما بينمسّوا."
+                                else "All history entries and their audio files will be permanently deleted. Models, dictionary and settings are untouched."
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                DictationVault.clearAllHistory(context)
+                                showClearHistoryConfirm = false
+                                refreshRetStats()
+                            }) {
+                                Text(if (isAr) "مسح" else "Clear", color = SawtBrand.Vermilion)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showClearHistoryConfirm = false }) {
+                                Text(if (isAr) "إلغاء" else "Cancel")
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
         // Permissions Status Card
         item {
             ContentCard(contentPadding = PaddingValues(18.dp)) {
@@ -2626,7 +3203,7 @@ private fun SettingsAndModelsScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Sawt Flow v1.9.2-beta · 100% Offline",
+                    text = "Sawt Flow v1.9.2-beta-ahmad · 100% Offline",
                     fontSize = 11.5.sp,
                     color = TextTertiary
                 )
@@ -2686,6 +3263,130 @@ private fun VocabRuleRow(
         }
         IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
             Icon(Icons.Rounded.DeleteOutline, null, tint = TextTertiary, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+
+private data class NoticeAppEntry(val label: String, val pkg: String)
+
+@Composable
+private fun NoticeAppPicker(
+    isAr: Boolean,
+    selectedApps: Set<String>,
+    onToggle: (String, Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var expanded by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val appsState = produceState<List<NoticeAppEntry>?>(initialValue = null, expanded) {
+        if (!expanded) return@produceState
+        value = withContext(Dispatchers.IO) {
+            try {
+                val pm = context.packageManager
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val resolved = if (Build.VERSION.SDK_INT >= 33) {
+                    pm.queryIntentActivities(
+                        intent,
+                        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong())
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+                }
+                resolved
+                    .mapNotNull { ri ->
+                        val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                        if (pkg == context.packageName) null
+                        else NoticeAppEntry(ri.loadLabel(pm).toString(), pkg)
+                    }
+                    .distinctBy { it.pkg }
+                    .sortedBy { it.label.lowercase() }
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+    }
+    val apps = appsState.value
+    LiquidGlassButton(
+        onClick = { expanded = !expanded },
+        tintedVermilion = false,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(vertical = 9.dp)
+    ) {
+        Text(
+            text = (if (isAr) "اختيار التطبيقات" else "Choose apps") +
+                " (${selectedApps.size}) " + if (expanded) "▲" else "▼",
+            fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1
+        )
+    }
+    if (expanded) {
+        Spacer(Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(13.dp))
+                .background(SurfaceCardElevated)
+                .border(0.8.dp, SurfaceHairline, RoundedCornerShape(13.dp))
+                .padding(horizontal = 13.dp, vertical = 11.dp)
+        ) {
+            if (query.isEmpty()) {
+                Text(
+                    text = if (isAr) "ابحث عن تطبيق…" else "Search apps…",
+                    fontSize = 13.sp, color = TextTertiary
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = { query = it },
+                textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
+                cursorBrush = SolidColor(SawtBrand.Vermilion),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        when {
+            apps == null -> Text(
+                text = if (isAr) "عم حمّل قائمة التطبيقات…" else "Loading apps…",
+                fontSize = 12.sp, color = TextSecondary
+            )
+            apps.isEmpty() -> Text(
+                text = if (isAr) "ما قدرت أقرأ قائمة التطبيقات" else "Could not read app list",
+                fontSize = 12.sp, color = TextSecondary
+            )
+            else -> {
+                val filtered = apps.filter {
+                    query.isBlank() || it.label.contains(query, ignoreCase = true) ||
+                        it.pkg.contains(query, ignoreCase = true)
+                }
+                // Selected first so Ahmad sees his choices without scrolling.
+                val ordered = filtered.sortedWith(
+                    compareByDescending<NoticeAppEntry> { selectedApps.contains(it.pkg) }
+                        .thenBy { it.label.lowercase() }
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    ordered.forEach { app ->
+                        SettingToggleRow(
+                            label = app.label,
+                            subtitle = app.pkg,
+                            checked = selectedApps.contains(app.pkg),
+                            onCheckedChange = { onToggle(app.pkg, it) }
+                        )
+                    }
+                    if (ordered.isEmpty()) {
+                        Text(
+                            text = if (isAr) "ما في تطبيق بهالاسم" else "No app matches",
+                            fontSize = 12.sp, color = TextSecondary
+                        )
+                    }
+                }
+            }
         }
     }
 }

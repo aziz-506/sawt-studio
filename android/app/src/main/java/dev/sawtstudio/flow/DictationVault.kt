@@ -2,6 +2,7 @@ package dev.sawtstudio.flow
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
@@ -46,6 +47,35 @@ object DictationVault {
     private const val KEY_SOUND_CUES = "sound_cues"
     private const val KEY_AUTO_SHOW_ON_INPUT = "auto_show_on_input"
     private const val KEY_HAPTICS = "haptics"
+
+    // Ahmad features (2027-01-01): noise isolation + fixed notice text
+    private const val KEY_NOISE_ISOLATION = "ahmad_noise_isolation"
+    private const val KEY_NOTICE_ENABLED = "ahmad_notice_enabled"
+    private const val KEY_NOTICE_TEXT = "ahmad_notice_text"
+    private const val KEY_NOTICE_POSITION = "ahmad_notice_position" // "top" | "bottom"
+    private const val KEY_NOTICE_APP_MODE = "ahmad_notice_app_mode" // "blacklist" (default) | "whitelist"
+    private const val KEY_NOTICE_APPS = "ahmad_notice_apps" // selected package names
+    private const val KEY_NOTICE_ON_COPY = "ahmad_notice_on_copy"
+    // Round 5 bilingual notice. KEY_NOTICE_TEXT stays the Arabic text so the
+    // user's existing edited Arabic notice migrates untouched.
+    private const val KEY_NOTICE_TEXT_EN = "ahmad_notice_text_en"
+    private const val KEY_NOTICE_LANG_MODE = "ahmad_notice_lang_mode" // "follow" (default) | "ar" | "en"
+    private const val KEY_CALL_SIMULATION = "ahmad_call_simulation"
+    // Round 7: undo toast customization
+    private const val KEY_UNDO_ENABLED = "ahmad_undo_enabled"
+    private const val KEY_UNDO_DURATION_SEC = "ahmad_undo_duration_sec"
+    // Round 9: history/storage retention. All rules OFF by default so an
+    // in-place update never deletes Ahmad's existing history unannounced.
+    private const val KEY_RET_AGE_ENABLED = "ahmad_ret_age_enabled"
+    private const val KEY_RET_AGE_DAYS = "ahmad_ret_age_days"
+    private const val KEY_RET_SIZE_ENABLED = "ahmad_ret_size_enabled"
+    private const val KEY_RET_SIZE_MB = "ahmad_ret_size_mb"
+    private const val KEY_RET_COUNT_ENABLED = "ahmad_ret_count_enabled"
+    private const val KEY_RET_COUNT_MAX = "ahmad_ret_count_max"
+    const val DEFAULT_NOTICE_TEXT =
+        "هذا النص تم تفريغه من خلال ميزة تفريغ الصوت، الرجاء الانتباه إذا كان في أشياء مو دقيقة أو كلمات مو صحيحة لأنه تم تفريغه صوتياً. استخدم ذاكرتك والسياق والمعرفة لمقاربة المعنى وتدقيق إذا كان في شيء مو واضح."
+    const val DEFAULT_NOTICE_TEXT_EN =
+        "This text was transcribed using voice dictation. Please note that some words may be inaccurate because it was transcribed from speech. Use your memory, context and knowledge to infer the intended meaning and verify anything unclear."
 
     // Additive v1.6.0 Contract A keys
     private const val KEY_BLUR_PERCENT = "overlay_blur_percent"
@@ -189,11 +219,18 @@ object DictationVault {
         true
     }
 
+    @Volatile private var vaultLoaded = false
+
     fun init(context: Context) {
+        // Round 2 speed fix: vault file was re-read+parsed on the main thread on
+        // every service/accessibility (re)connect, delaying the floating bubble.
+        if (vaultLoaded) { ensurePrefsHydrated(context); return }
         ensurePrefsHydrated(context)
         val f = vaultFile(context)
         if (!f.isFile) {
             _entries.value = emptyList()
+            vaultLoaded = true
+            applyRetention(context)
             return
         }
         try {
@@ -217,6 +254,8 @@ object DictationVault {
         } catch (_: Exception) {
             _entries.value = emptyList()
         }
+        vaultLoaded = true
+        applyRetention(context)
     }
 
     fun addEntry(
@@ -237,10 +276,116 @@ object DictationVault {
             modelId = modelId,
             audioPath = audioPath
         )
-        val next = listOf(item) + _entries.value.take(199)
+        val kept = _entries.value.take(199)
+        _entries.value.drop(199).forEach { it.audioPath?.let { path -> File(path).delete() } }
+        val next = listOf(item) + kept
         _entries.value = next
         persist(context, next)
+        applyRetention(context)
         return item
+    }
+
+    // =========================================================================
+    // Round 9: history & storage retention
+    // =========================================================================
+
+    fun isRetentionAgeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_RET_AGE_ENABLED, false)
+    fun setRetentionAgeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_RET_AGE_ENABLED, enabled).apply()
+        if (enabled) applyRetention(context)
+    }
+    fun getRetentionAgeDays(context: Context): Int =
+        prefs(context).getInt(KEY_RET_AGE_DAYS, 30).coerceIn(1, 365)
+    fun setRetentionAgeDays(context: Context, days: Int) {
+        prefs(context).edit().putInt(KEY_RET_AGE_DAYS, days.coerceIn(1, 365)).apply()
+        if (isRetentionAgeEnabled(context)) applyRetention(context)
+    }
+
+    fun isRetentionSizeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_RET_SIZE_ENABLED, false)
+    fun setRetentionSizeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_RET_SIZE_ENABLED, enabled).apply()
+        if (enabled) applyRetention(context)
+    }
+    fun getRetentionSizeMb(context: Context): Int =
+        prefs(context).getInt(KEY_RET_SIZE_MB, 200).coerceIn(10, 2000)
+    fun setRetentionSizeMb(context: Context, mb: Int) {
+        prefs(context).edit().putInt(KEY_RET_SIZE_MB, mb.coerceIn(10, 2000)).apply()
+        if (isRetentionSizeEnabled(context)) applyRetention(context)
+    }
+
+    fun isRetentionCountEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_RET_COUNT_ENABLED, false)
+    fun setRetentionCountEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_RET_COUNT_ENABLED, enabled).apply()
+        if (enabled) applyRetention(context)
+    }
+    fun getRetentionCountMax(context: Context): Int =
+        prefs(context).getInt(KEY_RET_COUNT_MAX, 200).coerceIn(5, 200)
+    fun setRetentionCountMax(context: Context, max: Int) {
+        prefs(context).edit().putInt(KEY_RET_COUNT_MAX, max.coerceIn(5, 200)).apply()
+        if (isRetentionCountEnabled(context)) applyRetention(context)
+    }
+
+    /** Total bytes of history audio + vault file, and entry count. */
+    fun historyStats(context: Context): Pair<Long, Int> {
+        var bytes = 0L
+        recordingsDir(context).listFiles()?.forEach { if (it.isFile) bytes += it.length() }
+        val vf = vaultFile(context)
+        if (vf.isFile) bytes += vf.length()
+        return bytes to _entries.value.size
+    }
+
+    /**
+     * Applies enabled retention rules (age, then count, then size; oldest
+     * first) and deletes orphan WAVs not referenced by any entry. Entries
+     * are newest-first. Never touches models, dictionary or settings.
+     */
+    fun applyRetention(context: Context) {
+        try {
+            var list = _entries.value
+            val removed = ArrayList<AndroidDictationEntry>()
+            if (isRetentionAgeEnabled(context)) {
+                val cutoff = System.currentTimeMillis() -
+                    getRetentionAgeDays(context).toLong() * 24L * 60L * 60L * 1000L
+                val (keep, drop) = list.partition { it.timestampMs >= cutoff }
+                removed += drop; list = keep
+            }
+            if (isRetentionCountEnabled(context)) {
+                val max = getRetentionCountMax(context)
+                if (list.size > max) {
+                    removed += list.drop(max); list = list.take(max)
+                }
+            }
+            if (isRetentionSizeEnabled(context)) {
+                val limit = getRetentionSizeMb(context).toLong() * 1024L * 1024L
+                fun total(entries: List<AndroidDictationEntry>): Long =
+                    entries.sumOf { e -> e.audioPath?.let { File(it).takeIf { f -> f.isFile }?.length() ?: 0L } ?: 0L }
+                while (list.isNotEmpty() && total(list) > limit) {
+                    removed += list.last(); list = list.dropLast(1)
+                }
+            }
+            if (removed.isNotEmpty()) {
+                removed.forEach { it.audioPath?.let { path -> File(path).delete() } }
+                _entries.value = list
+                persist(context, list)
+                Log.i("SawtRetention", "removed=${removed.size} kept=${list.size}")
+            }
+            // Orphan WAV cleanup: files in recordingsDir with no entry.
+            val referenced = _entries.value.mapNotNull { it.audioPath }.toSet()
+            recordingsDir(context).listFiles()?.forEach { f ->
+                if (f.isFile && f.absolutePath !in referenced) f.delete()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    /** Clears all history entries and their audio. Models/dictionary/settings untouched. */
+    fun clearAllHistory(context: Context) {
+        _entries.value.forEach { it.audioPath?.let { path -> File(path).delete() } }
+        _entries.value = emptyList()
+        persist(context, emptyList())
+        recordingsDir(context).listFiles()?.forEach { if (it.isFile) it.delete() }
     }
 
     fun updateText(context: Context, id: String, newText: String, elapsedSec: Double) {
@@ -373,6 +518,234 @@ object DictationVault {
 
     fun setHapticsEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_HAPTICS, enabled).apply()
+    }
+
+    // =========================================================================
+    // Ahmad features: noise isolation + fixed notice text
+    // =========================================================================
+
+    fun isNoiseIsolationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOISE_ISOLATION, true)
+
+    fun setNoiseIsolationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NOISE_ISOLATION, enabled).apply()
+    }
+
+    /** Telecom self-managed call simulation during dictation (Mic mode attempt). Default ON. */
+    fun isCallSimulationEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_CALL_SIMULATION, true)
+
+    fun setCallSimulationEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_CALL_SIMULATION, enabled).apply()
+    }
+
+    /** Show the Undo button after insertion. Default ON (previous behaviour). */
+    fun isUndoEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_UNDO_ENABLED, true)
+
+    fun setUndoEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_UNDO_ENABLED, enabled).apply()
+    }
+
+    /** Undo button visibility in seconds, 1..10. Default 4.5 (previous fixed value). */
+    fun getUndoDurationSec(context: Context): Float =
+        prefs(context).getFloat(KEY_UNDO_DURATION_SEC, 4.5f).coerceIn(1f, 10f)
+
+    fun setUndoDurationSec(context: Context, seconds: Float) {
+        prefs(context).edit().putFloat(KEY_UNDO_DURATION_SEC, seconds.coerceIn(1f, 10f)).apply()
+    }
+
+    fun isNoticeEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTICE_ENABLED, true)
+
+    fun setNoticeEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NOTICE_ENABLED, enabled).apply()
+    }
+
+    /** Arabic notice text (legacy key: existing user text migrates untouched). */
+    fun getNoticeTextAr(context: Context): String =
+        prefs(context).getString(KEY_NOTICE_TEXT, DEFAULT_NOTICE_TEXT) ?: DEFAULT_NOTICE_TEXT
+
+    fun getNoticeTextEn(context: Context): String =
+        prefs(context).getString(KEY_NOTICE_TEXT_EN, DEFAULT_NOTICE_TEXT_EN) ?: DEFAULT_NOTICE_TEXT_EN
+
+    fun getNoticeTextForLang(context: Context, lang: String): String =
+        if (lang == "en") getNoticeTextEn(context) else getNoticeTextAr(context)
+
+    fun setNoticeTextForLang(context: Context, lang: String, text: String) {
+        prefs(context).edit()
+            .putString(if (lang == "en") KEY_NOTICE_TEXT_EN else KEY_NOTICE_TEXT, text)
+            .apply()
+    }
+
+    /** Reset one language's notice to its default; the other is untouched. */
+    fun resetNoticeTextForLang(context: Context, lang: String): String {
+        val def = if (lang == "en") DEFAULT_NOTICE_TEXT_EN else DEFAULT_NOTICE_TEXT
+        setNoticeTextForLang(context, lang, def)
+        return def
+    }
+
+    /** "follow" (default: app UI language) | "ar" | "en". */
+    fun getNoticeLangMode(context: Context): String =
+        when (prefs(context).getString(KEY_NOTICE_LANG_MODE, "follow")) {
+            "ar" -> "ar"
+            "en" -> "en"
+            else -> "follow"
+        }
+
+    fun setNoticeLangMode(context: Context, mode: String) {
+        prefs(context).edit()
+            .putString(KEY_NOTICE_LANG_MODE, if (mode == "ar" || mode == "en") mode else "follow")
+            .apply()
+    }
+
+    /** Effective notice language: selector mode, else current app UI language. */
+    fun resolvedNoticeLang(context: Context): String =
+        when (val mode = getNoticeLangMode(context)) {
+            "ar", "en" -> mode
+            else -> if (getUiLang(context) == "en") "en" else "ar"
+        }
+
+    /** Notice text in the effective language (all output paths use this). */
+    fun getNoticeText(context: Context): String =
+        getNoticeTextForLang(context, resolvedNoticeLang(context))
+
+    fun setNoticeText(context: Context, text: String) {
+        setNoticeTextForLang(context, resolvedNoticeLang(context), text)
+    }
+
+    /** "top" (default) or "bottom". */
+    fun getNoticePosition(context: Context): String =
+        if (prefs(context).getString(KEY_NOTICE_POSITION, "top") == "bottom") "bottom" else "top"
+
+    fun setNoticePosition(context: Context, position: String) {
+        prefs(context).edit()
+            .putString(KEY_NOTICE_POSITION, if (position == "bottom") "bottom" else "top")
+            .apply()
+    }
+
+    /**
+     * Attaches the fixed notice to a dictated text for OUTPUT (insert / copy / share).
+     * History entries stay clean; this is applied only at output time.
+     * Idempotent: text already containing the notice is returned unchanged.
+     */
+    /** "blacklist" (default: notice everywhere except selected) or "whitelist" (only selected). */
+    fun getNoticeAppMode(context: Context): String =
+        if (prefs(context).getString(KEY_NOTICE_APP_MODE, "blacklist") == "whitelist") "whitelist" else "blacklist"
+
+    fun setNoticeAppMode(context: Context, mode: String) {
+        prefs(context).edit()
+            .putString(KEY_NOTICE_APP_MODE, if (mode == "whitelist") "whitelist" else "blacklist")
+            .apply()
+    }
+
+    fun getNoticeApps(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_NOTICE_APPS, emptySet())?.toSet() ?: emptySet()
+
+    fun setNoticeAppSelected(context: Context, pkg: String, selected: Boolean) {
+        val cur = getNoticeApps(context).toMutableSet()
+        if (selected) cur.add(pkg) else cur.remove(pkg)
+        prefs(context).edit().putStringSet(KEY_NOTICE_APPS, cur).apply()
+    }
+
+    /** Attach notice on manual copy/share (destination app unknown). Default ON. */
+    fun isNoticeOnCopy(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_NOTICE_ON_COPY, true)
+
+    fun setNoticeOnCopy(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NOTICE_ON_COPY, enabled).apply()
+    }
+
+    /**
+     * Per-app rule: copy path uses the copy toggle; insert path uses
+     * whitelist/blacklist against [targetPackage]; unknown target falls
+     * back to the copy toggle.
+     */
+    fun shouldAttachNotice(context: Context, targetPackage: String?, isCopy: Boolean): Boolean {
+        if (!isNoticeEnabled(context)) return false
+        if (isCopy || targetPackage.isNullOrBlank()) return isNoticeOnCopy(context)
+        val selected = getNoticeApps(context).contains(targetPackage)
+        return if (getNoticeAppMode(context) == "whitelist") selected else !selected
+    }
+
+    /** Normalize for notice matching: strip bidi marks, collapse whitespace. */
+    private fun normalizeForNoticeMatch(s: String): String =
+        s.replace(Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /**
+     * Round 4 dedupe: is the configured notice already present in the target
+     * field's existing text? Normalized containment; very long fields are
+     * checked at head + tail (notice sits at top or bottom). Null/unreadable
+     * field returns false (fail open: notice attaches as before).
+     */
+    fun isNoticeAlreadyInField(context: Context, fieldText: String?): Boolean {
+        if (fieldText.isNullOrBlank()) return false
+        // Round 5: match EITHER language's notice so switching notice
+        // language mid-field never duplicates it in the second language.
+        val notices = listOf(getNoticeTextAr(context), getNoticeTextEn(context))
+            .map { normalizeForNoticeMatch(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (notices.isEmpty()) return false
+        val capped = if (fieldText.length > 20_000) {
+            fieldText.substring(0, 10_000) + "\n" + fieldText.substring(fieldText.length - 10_000)
+        } else {
+            fieldText
+        }
+        val normalizedField = normalizeForNoticeMatch(capped)
+        return notices.any { normalizedField.contains(it) }
+    }
+
+    fun applyNotice(
+        context: Context,
+        dictated: String,
+        targetPackage: String? = null,
+        isCopy: Boolean = false
+    ): String = applyNoticeForInsert(context, dictated, targetPackage, isCopy, null).first
+
+    /**
+     * Insert-path notice with dedupe against the field's current text.
+     * Returns output text + whether the notice was suppressed because it
+     * already exists in the field (caller then paragraph-breaks the burst).
+     * Copy path passes existingFieldText = null and is unchanged.
+     */
+    fun applyNoticeForInsert(
+        context: Context,
+        dictated: String,
+        targetPackage: String? = null,
+        isCopy: Boolean = false,
+        existingFieldText: String? = null
+    ): Pair<String, Boolean> {
+        val body = dictated.trim()
+        if (body.isEmpty() || !shouldAttachNotice(context, targetPackage, isCopy)) {
+            return dictated to false
+        }
+        val notice = getNoticeText(context).trim()
+        if (notice.isEmpty()) return dictated to false
+        val normalizedBody = normalizeForNoticeMatch(body)
+        val alreadyInBody = listOf(getNoticeTextAr(context), getNoticeTextEn(context))
+            .map { normalizeForNoticeMatch(it) }
+            .filter { it.isNotEmpty() }
+            .any { normalizedBody.contains(it) }
+        if (alreadyInBody) return dictated to false
+        if (!isCopy && existingFieldText != null) {
+            val present = isNoticeAlreadyInField(context, existingFieldText)
+            // Privacy: log sizes/decision only, never field content.
+            Log.i(
+                "SawtNotice",
+                "fieldChars=${existingFieldText.length} noticePresent=$present " +
+                    if (present) "suppressed" else "attached"
+            )
+            if (present) return body to true
+        }
+        val out = if (getNoticePosition(context) == "bottom") {
+            "$body\n\n$notice"
+        } else {
+            "$notice\n\n$body"
+        }
+        return out to false
     }
 
     // =========================================================================
