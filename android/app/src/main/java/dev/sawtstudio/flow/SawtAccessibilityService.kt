@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
@@ -59,6 +60,10 @@ class SawtAccessibilityService : AccessibilityService() {
         private val _isSearchFieldFocused = MutableStateFlow(false)
         val isSearchFieldFocused: StateFlow<Boolean> = _isSearchFieldFocused
 
+        // foreground app package for per-app notice rules.
+        private val _currentTargetPackage = MutableStateFlow("")
+        val currentTargetPackage: StateFlow<String> = _currentTargetPackage
+
         fun isEnabled(context: Context? = null): Boolean {
             if (instance != null) return true
             if (context == null) return false
@@ -73,18 +78,38 @@ class SawtAccessibilityService : AccessibilityService() {
             }
         }
 
-        fun insertTextIntoActiveField(context: Context, textToInsert: String): Boolean {
+        /**
+         * Round 4: current text of the target input field, read at insertion
+         * time for notice dedupe. Null when unreadable / no valid target
+         * (password, sensitive and banking fields are excluded by
+         * isValidTarget and never read). Hint/placeholder counts as empty.
+         */
+        fun readActiveFieldText(): String? {
+            val svc = instance ?: return null
+            return try {
+                svc.readFocusedNodeText()
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        fun insertTextIntoActiveField(
+            context: Context,
+            textToInsert: String,
+            copyFallbackText: String = textToInsert,
+            paragraphBreakBefore: Boolean = false
+        ): Boolean {
             val svc = instance
             if (svc != null) {
                 val ok = try {
-                    svc.insertIntoFocusedNode(textToInsert)
+                    svc.insertIntoFocusedNode(textToInsert, paragraphBreakBefore)
                 } catch (t: Throwable) {
                     CrashGuard.record(context, "Accessibility.insert", t)
                     false
                 }
                 if (ok) return true
             }
-            copyToClipboard(context, textToInsert)
+            copyToClipboard(context, copyFallbackText)
             return false
         }
 
@@ -119,12 +144,25 @@ class SawtAccessibilityService : AccessibilityService() {
     private val followUp180Runnable = Runnable { inspectInputAndKeyboardStateSafe() }
     private val followUp340Runnable = Runnable { inspectInputAndKeyboardStateSafe() }
 
-    // Runs ONLY while keyboard is open so dismissing IME with cursor still focused is caught within 250ms.
-    // Stops immediately when keyboard closes -> zero idle battery cost.
+    // Runs ONLY while keyboard is open. Round 3: lightweight IME-only check
+    // (full inspect walks windows/focus tree on main thread every 260ms and
+    // contended with bubble show); full inspect only when IME state changes.
     private val imeDismissWatchdog = object : Runnable {
         override fun run() {
             if (instance !== this@SawtAccessibilityService) return
-            inspectInputAndKeyboardStateSafe()
+            try {
+                val dm = resources.displayMetrics
+                val winList = try { windows } catch (_: Throwable) { emptyList() }
+                val rects = extractImeCandidateRects(winList, dm.heightPixels.coerceAtLeast(1))
+                val eval = ImeWindowClassifier.evaluate(
+                    rects, dm.heightPixels.coerceAtLeast(1), dm.density
+                )
+                if (!eval.visible && _isInputSessionActive.value) {
+                    inspectInputAndKeyboardStateSafe()
+                } else if (eval.visible && eval.imeTopPx != _keyboardTopPx.value) {
+                    _keyboardTopPx.value = eval.imeTopPx
+                }
+            } catch (_: Throwable) {}
             if (_isInputSessionActive.value || _keyboardTopPx.value > 0) {
                 mainHandler.postDelayed(this, 260L)
             }
@@ -188,7 +226,7 @@ class SawtAccessibilityService : AccessibilityService() {
 
     private fun scheduleInspect(withFollowUps: Boolean = false) {
         mainHandler.removeCallbacks(inspectRunnable)
-        mainHandler.postDelayed(inspectRunnable, 16L)
+        mainHandler.post(inspectRunnable)
         if (withFollowUps) {
             schedulePostAnimationFollowUps()
         }
@@ -277,7 +315,7 @@ class SawtAccessibilityService : AccessibilityService() {
 
         // Inspect raw focused node BEFORE sensitive filtering so password/OTP/numeric fields
         // cannot leak visibility when the soft keyboard (IME) is open!
-        val rawFocused = findRawFocusedNode()
+        val rawFocused = findRawFocusedNode(winList)
         val focusedPkg = try { rawFocused?.packageName?.toString() ?: "" } catch (_: Throwable) { "" }
         val effectivePkg = activeAppPkg.ifBlank { focusedPkg }
         val inOwnApp = effectivePkg == packageName
@@ -293,7 +331,7 @@ class SawtAccessibilityService : AccessibilityService() {
             if (rawFocused != null && isValidTarget(rawFocused)) {
                 rawFocused
             } else {
-                findLiveFocusedEditable()
+                findLiveFocusedEditable(winList)
             }
         } else {
             null
@@ -314,10 +352,14 @@ class SawtAccessibilityService : AccessibilityService() {
         // Lowering the keyboard hides the bubble immediately even if a blinking cursor remains.
         val inputActive = !inOwnApp && !sensitiveContext && imeVisible
 
+        _currentTargetPackage.value = if (inOwnApp) "" else effectivePkg
         _isInRestrictedBankingApp.value = inBankingApp
         _isSensitiveContext.value = sensitiveContext
         _isSearchFieldFocused.value = searchFocused
         _keyboardTopPx.value = if (imeVisible) imeTop else 0
+        if (_isInputSessionActive.value != inputActive) {
+            Log.i("SawtBubble", "inputActive=$inputActive pkg=$effectivePkg t=${System.currentTimeMillis()}")
+        }
         _isInputSessionActive.value = inputActive
 
         // Manage active-only watchdog (runs ONLY while IME is open; stops instantly when dismissed)
@@ -334,7 +376,7 @@ class SawtAccessibilityService : AccessibilityService() {
             !DictationVault.isSnoozed(this, now) &&
             !FloatingPillService.running.value &&
             Settings.canDrawOverlays(this) &&
-            (now - lastAutoStartAttemptMs) > 10_000L
+            (now - lastAutoStartAttemptMs) > 1_500L
         ) {
             lastAutoStartAttemptMs = now
             FloatingPillService.startOverlayOnly(this)
@@ -371,7 +413,9 @@ class SawtAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findRawFocusedNode(): AccessibilityNodeInfo? {
+    private fun findRawFocusedNode(
+        knownWindows: List<AccessibilityWindowInfo>? = null
+    ): AccessibilityNodeInfo? {
         try {
             val direct = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (direct != null && direct.isVisibleToUser && direct.packageName?.toString() != packageName) {
@@ -379,7 +423,7 @@ class SawtAccessibilityService : AccessibilityService() {
             }
         } catch (_: Throwable) {}
 
-        val winList = try { windows } catch (_: Throwable) { emptyList() }
+        val winList = knownWindows ?: try { windows } catch (_: Throwable) { emptyList() }
         for (window in winList) {
             try {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
@@ -449,13 +493,15 @@ class SawtAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun findLiveFocusedEditable(): AccessibilityNodeInfo? {
+    private fun findLiveFocusedEditable(
+        knownWindows: List<AccessibilityWindowInfo>? = null
+    ): AccessibilityNodeInfo? {
         try {
             val direct = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
             if (isValidTarget(direct)) return direct
         } catch (_: Throwable) {}
 
-        val winList = try { windows } catch (_: Throwable) { emptyList() }
+        val winList = knownWindows ?: try { windows } catch (_: Throwable) { emptyList() }
         for (window in winList) {
             try {
                 if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
@@ -512,7 +558,20 @@ class SawtAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun insertIntoFocusedNode(insertText: String): Boolean {
+    private fun readFocusedNodeText(): String? {
+        val node = resolveTargetEditable() ?: return null
+        try { node.refresh() } catch (_: Throwable) {}
+        if (node.isPassword) return null
+        val raw = node.text?.toString() ?: return null
+        val hintText = if (Build.VERSION.SDK_INT >= 26) node.hintText?.toString() else null
+        val isShowingHint = if (Build.VERSION.SDK_INT >= 26) node.isShowingHintText else false
+        return if (isShowingHint || (hintText != null && raw == hintText)) "" else raw
+    }
+
+    private fun insertIntoFocusedNode(
+        insertText: String,
+        paragraphBreakBefore: Boolean = false
+    ): Boolean {
         val node = resolveTargetEditable() ?: return false
         try { node.refresh() } catch (_: Throwable) {}
 
@@ -534,8 +593,17 @@ class SawtAccessibilityService : AccessibilityService() {
             selStart
         }
 
-        val needSpaceBefore = selStart > 0 && !existing[selStart - 1].isWhitespace()
-        val payload = if (needSpaceBefore) " $insertText" else insertText
+        // Round 4: a deduped burst appended at the end of a non-empty field
+        // gets a blank line before it (new paragraph), not a single space.
+        val payload = when {
+            paragraphBreakBefore && selStart > 0 && selStart >= existing.length -> when {
+                existing.endsWith("\n\n") -> insertText
+                existing.endsWith("\n") -> "\n$insertText"
+                else -> "\n\n$insertText"
+            }
+            selStart > 0 && !existing[selStart - 1].isWhitespace() -> " $insertText"
+            else -> insertText
+        }
         lastInsertedPayload = payload
         val combined = existing.substring(0, selStart) + payload + existing.substring(selEnd)
 

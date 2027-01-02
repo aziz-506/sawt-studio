@@ -216,6 +216,7 @@ class FloatingPillService : Service() {
     private var lastAppliedBlurAllow: Boolean = false
     private var rootFrame: OverlayRootLayout? = null
     private var overlayVisible: Boolean = false
+    private var lastAppearanceKey: Int = Int.MIN_VALUE
     private var hideAnimGeneration: Long = 0L
 
     // Persistent child views inside rootFrame (never detached mid-touch!)
@@ -398,7 +399,6 @@ class FloatingPillService : Service() {
         super.onCreate()
         CrashGuard.install(this)
         DictationVault.init(this)
-        SoundCuePlayer.preload(this)
 
         currentAppearance = DictationVault.getAppearance(this)
         currentEdgePosition = DictationVault.getFreeEdgePosition(this)
@@ -443,6 +443,9 @@ class FloatingPillService : Service() {
         }
 
         observeStateFlows()
+        // Round 2 speed fix: sound preload (SoundPool + file synthesis) used to run
+        // BEFORE the overlay window attached, delaying bubble appearance.
+        Thread({ try { SoundCuePlayer.preload(this) } catch (_: Throwable) {} }, "SawtCuePreload").start()
         warmUpActiveModel()
     }
 
@@ -1585,6 +1588,16 @@ class FloatingPillService : Service() {
 
     private fun applyAppearanceLive(sizeChanged: Boolean) {
         if (rootFrame == null) return
+        // Round 3: skip full drawable reconfigure + requestLayout when nothing
+        // visual changed (syncWisprVisibility calls this on every show/flow tick).
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val key = listOf(
+            currentAppearance.hashCode(), mode.ordinal, isIdleShrunken, isIdleDimmed,
+            pttCancelHover, isPushToTalkActive, night
+        ).hashCode()
+        if (!sizeChanged && key == lastAppearanceKey) return
+        lastAppearanceKey = key
         val palette = resolveGlassPalette()
         val blurActiveForSingleShape = computeEffectiveBlurPx(allowForCurrentMode = true) > 0
         val singleShapeAlpha = currentAppearance.opacityAlpha(crossWindowBlurEnabled = blurActiveForSingleShape)
@@ -1728,6 +1741,9 @@ class FloatingPillService : Service() {
 
     private fun transitionToMode(next: PillMode) {
         if (serviceDestroyed) return
+        if (next == PillMode.IDLE) {
+            recorder.warmUp(DictationVault.isNoiseIsolationEnabled(this))
+        }
         try {
             hideAnimGeneration++
             cancelSpringsAndAnimators()
@@ -1772,7 +1788,7 @@ class FloatingPillService : Service() {
                         }
                     }
                 }
-                PillMode.INSERTED_TOAST -> mainHandler.postDelayed(collapseRunnable, TOAST_DISMISS_MS)
+                PillMode.INSERTED_TOAST -> mainHandler.postDelayed(collapseRunnable, (DictationVault.getUndoDurationSec(this) * 1000).toLong())
                 PillMode.COPY_CARD -> mainHandler.postDelayed(collapseRunnable, COPY_CARD_DISMISS_MS)
                 PillMode.SETUP_PROMPT -> mainHandler.postDelayed(collapseRunnable, SETUP_PROMPT_DISMISS_MS)
                 else -> {}
@@ -2002,15 +2018,14 @@ class FloatingPillService : Service() {
             val target = computeIdlePositionPx(shrunken = isIdleShrunken)
             if (!overlayVisible) {
                 updateWindowPositionSafe(target.x, target.y)
-                setOverlayVisibleSafe(true)
-                root.alpha = 0f
+                // Round 3: show instantly at full alpha (135ms fade from 0 read
+                // as "bubble appears slowly"); pre-warm recorder for tap lag.
+                root.alpha = 1f
                 root.scaleX = 1f
                 root.scaleY = 1f
-                root.animate()
-                    .alpha(1f)
-                    .setDuration(135L)
-                    .setInterpolator(DecelerateInterpolator(1.5f))
-                    .start()
+                setOverlayVisibleSafe(true)
+                android.util.Log.i("SawtBubble", "bubble shown t=${System.currentTimeMillis()}")
+                recorder.warmUp(DictationVault.isNoiseIsolationEnabled(this))
                 if (!shrinkNow) {
                     applyIdleDimState(dimmed = false, animate = false)
                     scheduleIdleShrinkTimer()
@@ -2748,13 +2763,12 @@ class FloatingPillService : Service() {
 
     private fun beginRecordingNow(fromHold: Boolean) {
         val isAr = DictationVault.getUiLang(this) == "ar"
-        SoundCuePlayer.playStart(this)
         if (!fromHold) {
             isPushToTalkActive = false
         }
-        transitionToMode(PillMode.RECORDING)
         val gen = ++recordingSessionGen
-
+        // Round 3: dispatch capture FIRST, then morph UI / play cue, so tap ->
+        // mic-open latency is not spent on animation and sound routing.
         serviceScope.launch {
             val started = withContext(Dispatchers.IO) {
                 recorder.start(
@@ -2767,7 +2781,10 @@ class FloatingPillService : Service() {
                     },
                     onError = { err ->
                         CrashGuard.record(this@FloatingPillService, "AudioRecorder.start", IllegalStateException(err))
-                    }
+                    },
+                    noiseIsolationEnabled = DictationVault.isNoiseIsolationEnabled(this@FloatingPillService),
+                    context = this@FloatingPillService,
+                    callSimulationEnabled = DictationVault.isCallSimulationEnabled(this@FloatingPillService)
                 )
             }
             if (serviceDestroyed || gen != recordingSessionGen || mode != PillMode.RECORDING) {
@@ -2794,6 +2811,9 @@ class FloatingPillService : Service() {
                 transitionToMode(PillMode.IDLE)
             }
         }
+        // Capture already dispatched above; morph UI + cue now (main thread).
+        transitionToMode(PillMode.RECORDING)
+        SoundCuePlayer.playStart(this)
     }
 
     private fun finishRecordingAndProcess() {
@@ -2873,10 +2893,28 @@ class FloatingPillService : Service() {
                         audioPath = if (wavFile.isFile) wavFile.absolutePath else null
                     )
 
-                    val inserted = SawtAccessibilityService.insertTextIntoActiveField(this@FloatingPillService, text)
-                    lastText = text
+                    // Added feature: fixed notice attached to output (insert + copy card);
+                    // history entry above stays clean.
+                    val targetPkg = SawtAccessibilityService.currentTargetPackage.value
+                    // Round 4: read the field at insertion time; if the notice
+                    // is already there (earlier burst, not yet sent), suppress
+                    // it for this burst and paragraph-break instead.
+                    val existingFieldText = SawtAccessibilityService.readActiveFieldText()
+                    val (insertText, noticeDeduped) = DictationVault.applyNoticeForInsert(
+                        this@FloatingPillService, text,
+                        targetPackage = targetPkg, isCopy = false,
+                        existingFieldText = existingFieldText
+                    )
+                    val copyText = DictationVault.applyNotice(
+                        this@FloatingPillService, text, targetPackage = null, isCopy = true
+                    )
+                    val inserted = SawtAccessibilityService.insertTextIntoActiveField(
+                        this@FloatingPillService, insertText, copyFallbackText = copyText,
+                        paragraphBreakBefore = noticeDeduped
+                    )
+                    lastText = if (inserted) insertText else copyText
                     SoundCuePlayer.playInserted(this@FloatingPillService)
-                    transitionToMode(if (inserted) PillMode.INSERTED_TOAST else PillMode.COPY_CARD)
+                    transitionToMode(when { !inserted -> PillMode.COPY_CARD; DictationVault.isUndoEnabled(this@FloatingPillService) -> PillMode.INSERTED_TOAST; else -> PillMode.IDLE })
                 } catch (t: Throwable) {
                     CrashGuard.record(this@FloatingPillService, "finishRecording.launch", t)
                     SoundCuePlayer.playCancel(this@FloatingPillService)

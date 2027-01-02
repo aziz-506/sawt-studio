@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Sawt Flow</string>
     <string name="accessibility_desc">Allows Sawt Flow to show the floating voice bubble when your keyboard opens, insert dictated text directly, and support instant Undo.</string>
+    <string name="voice_input_label">Sawt Flow Voice</string>
 </resources>
