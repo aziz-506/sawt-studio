@@ -6,6 +6,8 @@
 
 **أملِ كلامك في خانة الكتابة مباشرة.** استخدم لوحة مفاتيحك المعتادة على أندرويد أو اختصار Ctrl + Win على ويندوز. تحوّل النسخ التجريبية الحالية صوتك إلى نص على جهازك باستخدام [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
 
+**[▶ شاهد فيديو الإطلاق · ٣٠ ثانية](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch.mp4)** · [نسخة عمودية للجوال](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch-vertical.mp4)
+
 [تحميل الإصدار العام v1.6.0](https://github.com/aziz-506/sawt-studio/releases/tag/v1.6.0) · [تفريغ الملفات الصوتية](#sawt-studio) · [دليل المساهمة](CONTRIBUTING.md)
 
 > **تجربة خاصة** · يشرح الدليل أدناه أندرويد Beta 23 وويندوز Beta 19. الكود المنشور وملفات التحميل العامة تخصّ نسخًا أقدم.

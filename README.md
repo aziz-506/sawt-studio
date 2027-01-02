@@ -6,6 +6,8 @@
 
 **Dictate into the field you’re using.** Keep your Android keyboard or use Ctrl + Win on Windows. The current previews transcribe speech on your device with [Telegram TinyASR](https://huggingface.co/TelegramMessenger/TinyASR).
 
+**[▶ Watch the launch film · 30 seconds](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch.mp4)** · [Vertical version for mobile](https://raw.githubusercontent.com/aziz-506/sawt-studio/main/docs/showcase/launch-vertical.mp4)
+
 [Download v1.6.0](https://github.com/aziz-506/sawt-studio/releases/tag/v1.6.0) · [Transcribe files](#sawt-studio) · [Contribute](CONTRIBUTING.md)
 
 > **Private previews** · The guide below covers Android Beta 23 and Windows Beta 19. The public source and v1.6.0 downloads are earlier builds.
