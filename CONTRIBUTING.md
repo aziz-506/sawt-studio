@@ -70,4 +70,4 @@ cd desktop/src-tauri && cargo test
 
 ## Licensing
 
-Contributions to this repository are licensed under **Apache-2.0** (see `LICENSE` and `NOTICE`). Third-party MIT-licensed Liquid Glass components under `desktop/src/components/liquid-glass/` and `frontend/src/components/liquid-glass/` keep their MIT notices; please preserve those notices and do not relicense that material.
+Contributions to this repository are licensed under **Apache-2.0** (see `LICENSE` and `NOTICE`). Preserve the original MIT notices and license terms for third-party components in the desktop and web clients.
